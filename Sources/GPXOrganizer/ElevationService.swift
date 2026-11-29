@@ -5,9 +5,19 @@ import Foundation
 enum ElevationService {
     typealias Pt = (lat: Double, lon: Double)
 
+    /// Short time limits: when the service does not answer, the program goes on without heights instead of waiting minutes.
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 10
+        c.timeoutIntervalForResource = 20
+        return URLSession(configuration: c)
+    }()
+
     static func elevations(for pts: [Pt], spacing: Double = 100, maxSamples: Int = 400,
                            progress: ((Int, Int) -> Void)? = nil, cancelled: () -> Bool) async -> [Double?]? {
         guard pts.count >= 2 else { return nil }
+        // a downloaded region with elevation data: no request to the internet needed
+        if let local = LocalRouting.shared.elevations(for: pts) { progress?(1, 1); return local }
         var cum = [0.0]
         for i in 1..<pts.count {
             let dy = (pts[i].lat - pts[i - 1].lat) * 111_320
@@ -33,11 +43,19 @@ enum ElevationService {
             let lon = chunk.map { String(format: "%.5f", pts[$0].lon) }.joined(separator: ",")
             guard let url = URL(string: "https://api.open-meteo.com/v1/elevation?latitude=\(lat)&longitude=\(lon)") else { return nil }
             var got: [Double]?
-            for attempt in 0..<3 where got == nil {              // a busy server is asked again after a short pause
-                if attempt > 0 { try? await Task.sleep(nanoseconds: 1_500_000_000) }
-                if let (data, resp) = try? await URLSession.shared.data(from: url), (resp as? HTTPURLResponse)?.statusCode == 200,
-                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                   let e = json["elevation"] as? [Double], e.count == chunk.count { got = e }
+            var pause: UInt64 = 1_500_000_000
+            for attempt in 0..<5 where got == nil {              // a busy server is asked again after a pause
+                if attempt > 0 {
+                    var waited: UInt64 = 0                       // in small steps, so that cancelling works at once
+                    while waited < pause { try? await Task.sleep(nanoseconds: 250_000_000); waited += 250_000_000; if cancelled() { return nil } }
+                }
+                if cancelled() { return nil }
+                if let (data, resp) = try? await session.data(from: url) {
+                    let code = (resp as? HTTPURLResponse)?.statusCode
+                    if code == 200, let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                       let e = json["elevation"] as? [Double], e.count == chunk.count { got = e }
+                    else if code == 429 { pause = 15_000_000_000 }   // the limit per minute is reached: wait for the next minute
+                }
             }
             guard let e = got else { return nil }
             heights += e

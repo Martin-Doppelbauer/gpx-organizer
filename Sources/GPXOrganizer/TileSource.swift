@@ -52,6 +52,7 @@ final class TileCache {
         mem.totalCostLimit = 250_000_000
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 15
+        cfg.timeoutIntervalForResource = 60              // a server that only drips data must not hold a download slot for long
         cfg.httpMaximumConnectionsPerHost = 4
         cfg.httpAdditionalHeaders = ["User-Agent": "GPXOrganizer/0.1 (macOS GPX and map viewer)"]
         session = URLSession(configuration: cfg)
@@ -73,6 +74,54 @@ final class TileCache {
         if check { trimIfNeeded() }
     }
 
+    /// Tile files look like <map>/<zoom>/<x>/<y>.png below the cache folder (numbers only). Nothing else in that folder is ever touched:
+    /// the folder can be chosen freely, and may hold other files.
+    nonisolated static func isTileFile(_ u: URL, under root: URL) -> Bool {
+        let a = u.standardizedFileURL.pathComponents, b = root.standardizedFileURL.pathComponents
+        guard a.count == b.count + 4, Array(a.prefix(b.count)) == b, u.pathExtension == "png" else { return false }
+        return Int(a[a.count - 3]) != nil && Int(a[a.count - 2]) != nil && Int(a[a.count - 1].dropLast(4)) != nil
+    }
+
+    /// Hidden file in every map folder the cache writes into: only such folders (and those named like the built-in maps) are ever
+    /// emptied or trimmed. A freely chosen cache folder may hold folders of the user that merely look alike (e.g. "Taxes/2023").
+    nonisolated static let markerName = ".gpxorganizer-tiles"
+
+    nonisolated static func isOwnMapFolder(_ dir: URL) -> Bool {
+        builtInFolders.contains(dir.lastPathComponent)
+            || FileManager.default.fileExists(atPath: dir.appendingPathComponent(markerName).path)
+    }
+    /// The cache folders of the built-in maps and aerial images (caches made before the marker existed are known by these names).
+    nonisolated static var builtInFolders: Set<String> {
+        Set(AppSettings.onlineSourceFolders + ["img-esri", "img-eox"])
+    }
+
+    /// Puts the marker into a map folder of the cache (once per folder and run).
+    private var marked = Set<String>()
+    private func markMapFolder(of tileFile: URL) {
+        let dir = tileFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        lock.lock(); let isNew = marked.insert(dir.path).inserted; lock.unlock()
+        guard isNew else { return }
+        let m = dir.appendingPathComponent(Self.markerName)
+        if !FileManager.default.fileExists(atPath: m.path) { FileManager.default.createFile(atPath: m.path, contents: Data()) }
+    }
+
+    /// The map folders of the cache below `root`.
+    nonisolated static func mapFolders(in root: URL) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []).filter { isTileFolder($0) }
+    }
+
+    /// A map folder of the cache: it is ours (see `isOwnMapFolder`) and holds only the numbered zoom folders.
+    nonisolated static func isTileFolder(_ dir: URL) -> Bool {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue, isOwnMapFolder(dir) else { return false }
+        let items = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).filter { !$0.hasPrefix(".") }
+        return !items.isEmpty && items.allSatisfy { name in
+            var d: ObjCBool = false
+            return Int(name) != nil && fm.fileExists(atPath: dir.appendingPathComponent(name).path, isDirectory: &d) && d.boolValue
+        }
+    }
+
     /// Removes the oldest tiles until the cache is at 90 % of the limit.
     func trimIfNeeded() {
         lock.lock()
@@ -83,8 +132,9 @@ final class TileCache {
         io.async { [self] in
             var files: [(url: URL, size: Int64, date: Date)] = []
             var total: Int64 = 0
-            if let en = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) {
-                for case let u as URL in en where u.pathExtension == "png" {
+            for map in Self.mapFolders(in: dir) {
+                guard let en = FileManager.default.enumerator(at: map, includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]) else { continue }
+                for case let u as URL in en where Self.isTileFile(u, under: dir) {
                     let v = try? u.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
                     let sz = Int64(v?.fileSize ?? 0)
                     files.append((u, sz, v?.contentModificationDate ?? .distantPast)); total += sz
@@ -165,10 +215,23 @@ final class TileCache {
         }
     }
 
+    /// The tile as an 8-bit picture in the format of the screen: pictures with a palette or another colour layout (many map tiles) would
+    /// otherwise be converted again at every drawing of the map, which makes panning slow.
+    nonisolated static func screenFormat(_ img: CGImage) -> CGImage {
+        let w = img.width, h = img.height
+        guard w > 0, h > 0, w <= 4096, h <= 4096,
+              let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return img }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? img
+    }
+
     @discardableResult
     private func finish(_ k: String, _ d: Data, _ done: @escaping () -> Void) -> Bool {
-        guard let src = CGImageSourceCreateWithData(d as CFData, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return false }
-        let ti = TileImage(img)
+        // decoded right here (on the loading thread), not at every drawing of the map: an undecoded image is decoded again and again while panning
+        guard let src = CGImageSourceCreateWithData(d as CFData, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) else { return false }
+        let ti = TileImage(Self.screenFormat(img))
         mem.setObject(ti, forKey: k as NSString, cost: img.width * img.height * 4)
         hold(k, ti)
         lock.lock(); inflight.remove(k); lock.unlock()
@@ -186,6 +249,7 @@ final class TileCache {
                     noteSuccess()
                     try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? data.write(to: f, options: .atomic)
+                    markMapFolder(of: f)
                     noteWrite(data.count)
                 } else if let fb = fallback, finish(k, fb, done) {
                 } else { fail(k, status: code) }
@@ -250,6 +314,7 @@ final class TileCache {
                 if let data, code == 200 {
                     try? FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try? data.write(to: f, options: .atomic)
+                    self.markMapFolder(of: f)
                     noteWrite(data.count)
                     done(true, code)
                 } else { done(false, code) }
@@ -262,8 +327,9 @@ final class TileCache {
     /// Number of tiles and size of the disk cache.
     func diskUsage() -> (files: Int, bytes: Int64) {
         var n = 0; var b: Int64 = 0
-        if let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey]) {
-            for case let u as URL in en where u.pathExtension == "png" {
+        for map in Self.mapFolders(in: root) {
+            guard let en = FileManager.default.enumerator(at: map, includingPropertiesForKeys: [.fileSizeKey]) else { continue }
+            for case let u as URL in en where Self.isTileFile(u, under: root) {
                 n += 1; b += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
             }
         }
@@ -272,8 +338,9 @@ final class TileCache {
 
     func clearAll() {
         mem.removeAllObjects(); lock.lock(); strong.removeAll(); strongOrder.removeAll(); lock.unlock()
-        lock.lock(); estimatedBytes = 0; failedUntil.removeAll(); lock.unlock()
+        lock.lock(); estimatedBytes = 0; failedUntil.removeAll(); marked.removeAll(); lock.unlock()      // the markers go with the folders
         let fm = FileManager.default
-        for item in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where item.lastPathComponent != "Photos" { try? fm.removeItem(at: item) }   // the photo cache is cleared separately
+        // only the map folders of the cache; the photo cache is cleared separately, and anything else in a freely chosen folder stays
+        for item in Self.mapFolders(in: root) { try? fm.removeItem(at: item) }
     }
 }

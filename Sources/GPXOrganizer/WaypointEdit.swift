@@ -108,7 +108,7 @@ extension AppModel {
         }
         var dst = e.url
         do {
-            try e.doc.xml().write(to: dst, atomically: true, encoding: .utf8)
+            try e.doc.xml().writeKeepingMetadata(to: dst)
             if e.renameFile, let name = e.waypoints.first?.name.trimmingCharacters(in: .whitespaces), !name.isEmpty,
                e.waypoints.count == 1 {
                 let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
@@ -151,7 +151,7 @@ struct WaypointPanel: View {
                 Text("Waypoints").font(.headline)
                 Text("\(session.waypoints.count)").foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
-                Button { model.exitWaypointEdit() } label: { Image(systemName: "xmark.circle.fill") }
+                Button { model.exitWaypointEdit() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 20)).frame(width: 28, height: 26).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Close the waypoint editor (Esc)")
             }
             if session.waypoints.count > 1 {

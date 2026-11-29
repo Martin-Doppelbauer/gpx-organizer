@@ -17,6 +17,19 @@ extension Tile {
         return text
     }
 
+    /// The text at an offset of the LBL1 area.
+    func labelText(at offset: Int) -> String? {
+        ensureLoaded()
+        guard let l = lbl else { return nil }
+        let key = 1 << 32 | offset
+        lock.lock()
+        if let c = labelCache[key] { lock.unlock(); return c.isEmpty ? nil : c }
+        lock.unlock()
+        let text = readLabel(l, kind: 1, offset: offset)
+        lock.lock(); labelCache[key] = text ?? ""; lock.unlock()
+        return text
+    }
+
     private func readLabel(_ l: MappedFile, kind: UInt8, offset: Int) -> String? {
         var off = offset
         switch kind {

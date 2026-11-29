@@ -42,6 +42,19 @@ public enum ForeignTracks {
 
     // MARK: .fit — Garmin FIT activity (binary): record messages with position, altitude, heart rate, cadence, power
 
+    /// Start (Unix seconds, first dated record) and length in metres of a FIT activity, for recognising a tour that is already on disk.
+    public static func fitSummary(_ url: URL) -> (start: TimeInterval, length: Double)? {
+        guard let seg = parseFIT(url)?.tracks.first?.segments.first, seg.count >= 2,
+              let t = seg.first(where: { $0.time != nil })?.time, let start = ISO8601DateFormatter().date(from: t)?.timeIntervalSince1970 else { return nil }
+        var d = 0.0
+        for i in 1..<seg.count {
+            let dy = (seg[i].lat - seg[i - 1].lat) * 111_320
+            let dx = (seg[i].lon - seg[i - 1].lon) * 111_320 * cos(seg[i].lat * .pi / 180)
+            d += hypot(dx, dy)
+        }
+        return (start, d)
+    }
+
     static func parseFIT(_ url: URL) -> GPXDocument? {
         guard isFITFile(url), let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count > 14 else { return nil }
         let b = [UInt8](data)
@@ -102,7 +115,7 @@ public enum ForeignTracks {
             } else {                                    // data message
                 guard let d = defs[local], pos + d.total <= end else { break }
                 if d.global == 20 { addRecord(d, at: pos, ts: nil) }
-                else if d.global == 18 || d.global == 19 || d.global == 21 || true {
+                else {
                     // other messages: only remember a full timestamp (field 253) for compressed headers
                     var off = pos
                     for f in d.fields { if f.num == 253, f.size == 4 { lastTS = UInt32(uint(off, 4, big: d.big)) }; off += f.size }
@@ -292,7 +305,7 @@ public enum ForeignTracks {
             guard let lat = p["lat"] as? Double, let lon = p["lon"] as? Double, abs(lat) <= 90, abs(lon) <= 180, abs(lat) + abs(lon) > 0.001 else { continue }
             let alt = p["alt"] as? Double
             var time: String?
-            if let t = p["time"] as? Double, t > 1 { time = isoUTC(Int(t) + 978_307_200) }   // Apple reference date → Unix
+            if let t = p["time"] as? Double, t > 1, t < 1e10 { time = isoUTC(Int(t) + 978_307_200) }   // Apple reference date → Unix (a damaged value is left out)
             pts.append(GPXPoint(lat: lat, lon: lon, ele: (alt ?? 0) == 0 ? nil : alt, time: time))
         }
         return pts
@@ -354,6 +367,8 @@ public enum ForeignTracks {
         func u16(_ o: Int) -> Int { o + 2 <= d.count ? Int(d[o]) | Int(d[o + 1]) << 8 : 0 }
         func u32(_ o: Int) -> Int { o + 4 <= d.count ? u16(o) | u16(o + 2) << 16 : 0 }
         guard d.count > 512, u32(0) == 0xE011CFD0 else { return nil }
+        // sector sizes as the format allows them (a damaged header must not make the offsets overflow)
+        guard (7...16).contains(u16(0x1E)), (4...u16(0x1E)).contains(u16(0x20)) else { return nil }
         let ss = 1 << u16(0x1E), mss = 1 << u16(0x20)
         let dirStart = u32(0x30), cutoff = u32(0x38), miniFatStart = u32(0x3C)
         var fat: [Int] = []
@@ -393,11 +408,11 @@ public enum ForeignTracks {
         let mini = read(root.start)
         var miniFat: [Int] = []
         for c in chain(miniFatStart) { let b = 512 + c * ss; if b + ss <= d.count { for k in 0..<(ss / 4) { miniFat.append(u32(b + k * 4)) } } }
-        var out = Data(); var s = e.start
-        while s < 0xFFFFFFFA, s < miniFat.count, out.count < e.size {
+        var out = Data(); var s = e.start, steps = 0
+        while s < 0xFFFFFFFA, s < miniFat.count, out.count < e.size, steps <= miniFat.count {        // a chain that runs in a circle ends
             let b = s * mss
             if b + mss <= mini.count { out.append(mini[b..<(b + mss)]) }
-            s = miniFat[s]
+            s = miniFat[s]; steps += 1
         }
         return out.prefix(e.size)
     }

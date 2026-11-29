@@ -3,9 +3,10 @@ import AppKit
 
 @main
 struct GPXOrganizerApp: App {
+    @NSApplicationDelegateAdaptor(QuitGuard.self) private var quitGuard
     @Environment(\.openWindow) private var openWindow
     @AppStorage("toolbarLabels") private var toolbarLabels = false
-    init() { Appearance.apply() }
+    init() { Appearance.apply(); _ = RegionManager.shared }          // the downloaded regions must be known before the first route is planned
 
     var body: some Scene {
         WindowGroup("GPX Organizer") { RootView() }
@@ -26,7 +27,10 @@ struct GPXOrganizerApp: App {
                 Button("Technical Reference") { openWindow(id: "readme") }
             }
             CommandGroup(replacing: .newItem) {}
-            CommandGroup(after: .toolbar) { Toggle("Show Toolbar Labels", isOn: $toolbarLabels) }
+            CommandGroup(after: .toolbar) {
+                // macOS 26: the system's own choice (right-click on the toolbar); the text inside the bubbles is for older systems
+                if #available(macOS 26.0, *) {} else { Toggle("Show Toolbar Labels", isOn: $toolbarLabels) }
+            }
             CommandGroup(after: .newItem) {
                 Divider()
                 Button("Connect to Komoot …") { NotificationCenter.default.post(name: .komootImport, object: nil) }
@@ -54,6 +58,11 @@ struct GPXOrganizerApp: App {
                     .keyboardShortcut("-", modifiers: .command)
                 Button("Aerial Imagery On/Off") { NotificationCenter.default.post(name: .toggleAerial, object: nil) }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
+                Button("Aerial Imagery Options …") { NotificationCenter.default.post(name: .aerialOptions, object: nil) }
+                Button("Photos On/Off") { NotificationCenter.default.post(name: .photosToggle, object: nil) }
+                Button("Photo Options …") { NotificationCenter.default.post(name: .photoOptions, object: nil) }
+                Button("Search for a Place …") { NotificationCenter.default.post(name: .searchPlace, object: nil) }
+                    .keyboardShortcut("f", modifiers: .command)
                 Divider()
                 Button("Zoom to All Tracks") { NotificationCenter.default.post(name: .fitAll, object: nil) }
                     .keyboardShortcut("0", modifiers: .command)
@@ -68,6 +77,10 @@ struct GPXOrganizerApp: App {
 }
 
 extension Notification.Name {
+    static let searchPlace = Notification.Name("searchPlace")
+    static let aerialOptions = Notification.Name("aerialOptions")
+    static let photosToggle = Notification.Name("photosToggle")
+    static let photoOptions = Notification.Name("photoOptions")
     static let komootImport = Notification.Name("komootImport")
     static let komootExport = Notification.Name("komootExport")
     static let printMap = Notification.Name("printMap")
@@ -96,5 +109,12 @@ struct RootView: View {
                     if !Self.appStarted { Self.appStarted = true; model.photos.start(); model.askPhotoFolderIfNeeded() }
                 }
             }
+    }
+}
+
+/// ⌘Q: unsaved work in the track editor, the waypoint editor or the route planning is asked about before the program ends.
+final class QuitGuard: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { AppModel.confirmQuit() } ? .terminateNow : .terminateCancel
     }
 }

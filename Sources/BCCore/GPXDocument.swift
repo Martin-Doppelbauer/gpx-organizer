@@ -60,6 +60,7 @@ public struct Profile {
     public var maxSpeed = 0.0
     public var avgSpeed = 0.0          // km/h while moving
     public var movingSeconds = 0.0
+    public var time: [Double] = []     // time of each sample, seconds since 1970 (NaN where a point has none; empty without time stamps)
     public var hr: [Double] = []       // heart rate, bpm (empty when the file has none)
     public var power: [Double] = []    // watts
     public var cad: [Double] = []      // revolutions per minute
@@ -324,11 +325,13 @@ public struct GPXDocument {
             }
         }
         let hrAll = channel { $0.hr }, powAll = channel { $0.power }, cadAll = channel { $0.cad }
+        let hasTimes = times.compactMap({ $0 }).count >= 2
         guard hasEle || !spd.isEmpty || !hrAll.isEmpty || !powAll.isEmpty || !cadAll.isEmpty else { return pr }
         func add(_ i: Int) {
             pr.dist.append(rawD[i]); pr.lat.append(all[i].lat); pr.lon.append(all[i].lon)
             if hasEle { pr.ele.append(sm[i]) }
             if !spd.isEmpty { pr.speed.append(spd[i]) }
+            if hasTimes { pr.time.append(times[i] ?? .nan) }
             if !hrAll.isEmpty { pr.hr.append(hrAll[i]) }
             if !powAll.isEmpty { pr.power.append(powAll[i]) }
             if !cadAll.isEmpty { pr.cad.append(cadAll[i]) }

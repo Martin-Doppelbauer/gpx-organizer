@@ -156,7 +156,7 @@ final class PrintMapView: NSView {
             if f.isWaypointFile { drawWaypointMarkers(ctx, f, c.state, scale: 1); continue }
             guard let p = path(f) else { continue }
             let st = c.styles[f.id], col = st?.cgColor ?? f.color
-            ctx.setStrokeColor(col.copy(alpha: 0.78) ?? col); ctx.setLineWidth(CGFloat(st?.width ?? 2.2))
+            ctx.setStrokeColor(col.copy(alpha: 0.78) ?? col); ctx.setLineWidth(CGFloat(st?.width ?? 3.2))
             ctx.addPath(p); ctx.strokePath()
         }
         for f in c.tracks where marked.contains(f.id) {
@@ -172,7 +172,7 @@ final class PrintMapView: NSView {
             }
             guard let p = path(f) else { continue }
             let st = c.styles[f.id]
-            let line = (CGFloat(st?.width ?? 2.2) + 2.6) * boost
+            let line = (CGFloat(st?.width ?? 3.2) + 2.6) * boost
             ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.95)); ctx.setLineWidth(line + 4.5)
             ctx.addPath(p); ctx.strokePath()
             ctx.setStrokeColor(st?.cgColor ?? f.color); ctx.setLineWidth(line)

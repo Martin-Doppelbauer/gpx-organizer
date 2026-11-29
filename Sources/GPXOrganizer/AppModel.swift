@@ -13,7 +13,9 @@ final class AppModel: ObservableObject {
     @Published var extraMapPaths: [String] = UserDefaults.standard.stringArray(forKey: "extraMaps") ?? []
     @Published var selectedMapID: String?
     @Published var selection: String?            // FolderNode id (path)
-    @Published var displayedFolder: String?      // folder whose GPX files (recursive) are shown
+    @Published var displayedFolder: String? {    // folder whose GPX files (recursive) are shown
+        didSet { if let d = displayedFolder, d != oldValue { UserDefaults.standard.set(d, forKey: "lastFolder") } }       // opened again at the next start
+    }
     @Published var foregroundPath: String? {      // GPX file drawn on top
         didSet { profileHighlight = nil; if showProfile || trackColorMode != .off { updateProfile() } }
     }
@@ -52,6 +54,7 @@ final class AppModel: ObservableObject {
     /// Each window (tab) has its own model. Menu commands act on the window that is in front.
     weak var window: NSWindow?
     static let all = NSHashTable<AppModel>.weakObjects()
+    static let allModels = NSHashTable<AppModel>.weakObjects()        // all windows (tabs)
     static weak var lastActive: AppModel?        // the window (tab) that was in front last
     static func keyModel() -> AppModel? { all.allObjects.first { $0.window?.isKeyWindow == true } ?? all.allObjects.first }
     var isKeyWindow: Bool { window?.isKeyWindow ?? true }
@@ -74,12 +77,14 @@ final class AppModel: ObservableObject {
     var garminSendIDs: [String] = []
     @Published var iconPickerOpen = false
     var iconPickerIDs: [String] = []
+    var iconPickerHome = false                      // the icon picker is for the home point, not for files
     @Published var markerDraft: MarkerDraft?          // marker sheet (new or edited marker)
     @Published var saveRouteDraft: SaveRouteDraft?    // "Save Route" sheet
     @Published var stagesDraft: StagesDraft?          // "Plan Stages" sheet
     @Published var elevationFix: ElevationFixDraft?   // "Replace Elevation Data" sheet
     var fileIcons: [String: String] = [:]        // icon name per file, read from the files (gpxorg:icon); never stored in the preferences
     var trackStart: [String: Date] = [:]                               // time of the recording (first time stamp), for sorting by date
+    var trackDistance: [String: Double] = [:]                          // length in metres per loaded track file (for the list)
     var trackKinds: [String: TrackKind] = [:]                          // detected kind per loaded track file
     @Published var multiSelected: Set<String> = []   // files marked in the list (when more than one)
     @Published var dropTarget: String?          // folder row currently highlighted as drop target
@@ -110,7 +115,9 @@ final class AppModel: ObservableObject {
     @Published var showProfile = false { didSet { if showProfile { updateProfile() } else { updateProfileWindow() } } }
     @Published var profile: Profile? { didSet { rebuildColorTrack(); updateProfileWindow(); if abs((profile?.totalDistance ?? 0) - (oldValue?.totalDistance ?? 0)) > 1 { profileZoom = nil } } }
     /// Stretch of the track (metres from the start) that the map shows right now; nil = the whole track is in view or none of it.
-    @Published var profileWindow: (lo: Double, hi: Double)?
+    @Published var profileWindow: (lo: Double, hi: Double)?      // from the first to the last visible place (decides what the graph shows)
+    /// The parts of the track the map shows right now (can be several); empty when the whole track is visible: shaded blue in the graph.
+    @Published var profileWindows: [(lo: Double, hi: Double)] = []
     /// Zoom chosen in the graph itself (metres from the start); while it is set the graph does not follow the map.
     @Published var profileZoom: (lo: Double, hi: Double)?
     @Published var trackColorMode = TrackColorMode(rawValue: UserDefaults.standard.string(forKey: "trackColorMode") ?? "") ?? .off {
@@ -128,7 +135,49 @@ final class AppModel: ObservableObject {
     @Published var tracks: [GPXFile] = []        // currently displayed, in draw order (foreground last)
     @Published var loadingCount = 0
     /// Not @Published: the map updates it on every mouse event and must not re-render the whole UI.
-    var view = ViewState(mx: Merc.x(lon: 9.0), my: Merc.y(lat: 49.1), worldSize: 4_194_304, width: 800, height: 600)
+    var view = ViewState(mx: Merc.x(lon: 9.0), my: Merc.y(lat: 49.1), worldSize: 4_194_304, width: 800, height: 600) {
+        didSet { if plan != nil { refreshLocalRegion() }; updateProfileWindow(); scheduleViewSave() }      // the blue stretch in the graph always follows the map
+    }
+    /// The map section of the last run is shown again (and not replaced by the whole extent of the first folder).
+    var startedWithSavedView = false
+    private var viewSaveWork: DispatchWorkItem?
+    private func scheduleViewSave() {
+        viewSaveWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in self?.saveViewNow() }
+        viewSaveWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: w)
+    }
+    func saveViewNow() {
+        guard view.mx.isFinite, view.my.isFinite, view.worldSize.isFinite, view.worldSize > 0 else { return }
+        UserDefaults.standard.set([view.mx, view.my, view.worldSize], forKey: "mapSection")
+    }
+    private func restoreSavedView() {
+        guard let a = UserDefaults.standard.array(forKey: "mapSection") as? [Double], a.count == 3,
+              a.allSatisfy({ $0.isFinite }), a[0] >= 0, a[0] <= 1, a[1] > 0, a[1] < 1, a[2] >= 1024, a[2] <= 134217728 else { return }
+        view.mx = a[0]; view.my = a[1]; view.worldSize = a[2]
+        startedWithSavedView = true
+    }
+    /// While planning a route: the downloaded region that covers the whole visible map (published only when it changes).
+    @Published var localRegionInView: String?
+
+    /// The installed Garmin maps in the order they are asked for names and road numbers (the selected map first, then those with roads).
+    var mapsForNames: [GarminMap] {
+        let sel = selectedMapID
+        return maps.filter { $0.isSupported }.sorted {
+            ($0.id == sel ? 0 : (routableMaps[$0.id] == true ? 1 : 2)) < ($1.id == sel ? 0 : (routableMaps[$1.id] == true ? 1 : 2))
+        }
+    }
+
+    func refreshLocalRegion() {
+        var name: String?
+        if let plan, plan.online || plan.map == nil, RoutingPrefs.useLocal {
+            let v = view
+            let a = v.world(CGPoint(x: 0, y: 0)), b = v.world(CGPoint(x: Double(v.width), y: Double(v.height)))
+            let pts = [(a.0, a.1), (b.0, a.1), (a.0, b.1), (b.0, b.1)].map { (lat: Merc.lat(y: $0.1), lon: Merc.lon(x: $0.0)) }
+            name = LocalRouting.shared.regionName(covering: pts)
+        }
+        if name != localRegionInView { DispatchQueue.main.async { [weak self] in if self?.localRegionInView != name { self?.localRegionInView = name } } }
+    }
     @Published var viewRevision = 0
     @Published var fitRequest = 0
 
@@ -178,6 +227,13 @@ final class AppModel: ObservableObject {
     var foreground: GPXFile? { tracks.first { $0.id == foregroundPath } }
 
     init() {
+        // older versions had "date ascending" and "date descending": now one criterion that can be reversed
+        let ud = UserDefaults.standard
+        if let old = ud.string(forKey: "fileSort"), old == "dateAsc" || old == "dateDesc" {
+            let rev = (old == "dateDesc") != ud.bool(forKey: "fileSortReversed")
+            ud.set("date", forKey: "fileSort"); ud.set(rev, forKey: "fileSortReversed")
+            fileSort = .date; fileSortReversed = rev
+        }
         UserDefaults.standard.removeObject(forKey: "fileIcons")      // icons, colors and widths live in the GPX files only
         UserDefaults.standard.removeObject(forKey: "trackStyles")
         _ = KindSettings.shared                 // applies the stored speed limits for the track icons
@@ -188,10 +244,15 @@ final class AppModel: ObservableObject {
         selectedMapID = d.string(forKey: "mapID")
         maps = Self.loadMaps(extra: extraMapPaths)
         if selectedTileSource == nil, selectedMap == nil || !(selectedMap!.isSupported) { selectedMapID = maps.first { $0.isSupported }?.id }
+        restoreSavedView()
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveViewNow() }
+        }
         // a fresh installation reads no folder before the first-start questions are answered (no needless macOS permission prompts)
         if !AppSettings.needsFirstStart { reloadTree() }
         installFocusWatch()
         observeOnlineMaps()
+        Self.allModels.add(self)
     }
 
     /// Fresh installation: asks about the maps folder, then switches to the Documents folder and the chosen maps folder.
@@ -258,7 +319,13 @@ final class AppModel: ObservableObject {
                     self.openTrack(open)
                     return
                 }
-                if self.displayedFolder == nil { self.displayedFolder = t.id; self.refreshTracks(fit: true) }
+                if self.displayedFolder == nil {
+                    // the folder of the last run is selected again (when it still exists below the root folder)
+                    let saved = UserDefaults.standard.string(forKey: "lastFolder")
+                    if let saved, saved != t.id, let n = t.find(saved), n.isFolder { self.displayedFolder = saved } else { self.displayedFolder = t.id }
+                    let keep = self.startedWithSavedView; self.startedWithSavedView = false
+                    self.refreshTracks(fit: !keep)
+                }
                 else { self.cache.removeAll(); self.refreshTracks(fit: false) }
             }
         }
@@ -317,7 +384,7 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(id, forKey: "mapID")
     }
 
-    func select(_ id: String?) {
+    func select(_ id: String?, fit doFit: Bool = true) {
         renameWork?.cancel()               // a pending slow-click rename must not start after the selection moved on
         if wptEdit != nil, id != wptEdit?.url.path { guard confirmLeaveWaypointEdit() else { return } }
         if edit != nil, id != edit?.url.path {
@@ -341,15 +408,15 @@ final class AppModel: ObservableObject {
             foregroundPath = id
             showProfile = !(cache[id]?.isWaypointFile == true || waypointColors[id] != nil)     // single click: show the elevation profile (not for waypoints)
             if searchActive { reorderTracks(); viewRevision += 1 } else { refreshTracks(fit: false) }
-            fitSelection(id)
+            if doFit { fitSelection(id) }
         }
     }
 
     /// Selecting a track on the map highlights its row in the folder tree as well.
-    func selectFromMap(_ id: String) {
+    func selectFromMap(_ id: String, openProfile: Bool = true) {
         selection = id
         foregroundPath = id
-        showProfile = true                   // single click on the map: show the elevation profile
+        if openProfile, cache[id]?.isWaypointFile != true { showProfile = true }     // single click on the map: show the elevation profile (a marker click leaves the map as it is)
         reorderTracks()
         // the list follows: only this file is marked, and its row scrolls to the top
         NotificationCenter.default.post(name: .fileKeySelect, object: id, userInfo: ["extend": false])
@@ -428,12 +495,18 @@ final class AppModel: ObservableObject {
             let ic = f.embeddedIconColor.flatMap { Waypoint.rgb(fromHex: $0) }
             if fileIconColors[f.id] != ic { fileIconColors[f.id] = ic; changed = true }
             if !f.isWaypointFile, trackKinds[f.id] == nil { trackKinds[f.id] = f.kind; changed = true }
+            if !f.isWaypointFile, f.distance > 0, abs((trackDistance[f.id] ?? -1) - f.distance) > 1 { trackDistance[f.id] = f.distance; changed = true }
             if trackStart[f.id] == nil, let t = f.startTime { trackStart[f.id] = Date(timeIntervalSince1970: t); changed = true }
         }
         if iconsFromFiles { changed = true }
         if newStyles != styles { styles = newStyles }
         for f in tracks where f.isWaypointFile {
-            let m = IconStyle.marker(file: f, sym: f.waypoints.first?.sym ?? "")
+            // the icon of the (first) marker as the map shows it; a file with several markers and an icon of its own shows that one
+            let first = f.waypoints[0]
+            let m: (symbol: String, rgb: [Double]) = {
+                if f.waypoints.count > 1, f.iconOverride != nil { return IconStyle.marker(file: f, sym: first.sym) }
+                let l = markerLook(f, first); return (l.symbol, l.rgb)
+            }()
             if waypointColors[f.id] != m.rgb || waypointIcons[f.id] != m.symbol {
                 waypointColors[f.id] = m.rgb; waypointIcons[f.id] = m.symbol; waypointRank[f.id] = Waypoint.colorRank(rgb: m.rgb); changed = true
             }
@@ -517,6 +590,7 @@ final class AppModel: ObservableObject {
         guard !withData.isEmpty else { return }
         let x0 = withData.map(\.minX).min()!, x1 = withData.map(\.maxX).max()!
         let y0 = withData.map(\.minY).min()!, y1 = withData.map(\.maxY).max()!
+        guard [x0, x1, y0, y1].allSatisfy(\.isFinite) else { return }           // never move the map to an impossible place
         let w = max(x1 - x0, 1e-7), h = max(y1 - y0, 1e-7)
         let pad = 0.88
         let ws = min(Double(view.width) * pad / w, Double(view.height) * pad / h)
@@ -539,9 +613,14 @@ final class AppModel: ObservableObject {
     /// Bring a GPX file into view: select it, zoom so the whole track is visible, show the elevation profile.
     func openTrack(_ id: String, fit doFit: Bool = true) {
         renameWork?.cancel()
-        select(id)
+        select(id, fit: doFit)
         guard foregroundPath == id else { return }
-        if cache[id]?.isWaypointFile == true { focusWaypoint(id); startWaypointEdit(id); return }
+        if cache[id]?.isWaypointFile == true {
+            if doFit { focusWaypoint(id) } else { showPoints = false; showProfile = false }      // opened from the map: the map stays where it is
+            startWaypointEdit(id); return
+        }
+        photoStrip = nil                                   // the photos at the bottom give way to the graphs
+        if openRouteInPlanner(id) { return }                // a planned route (route points): back in the route planning
         showProfile = true
         showPoints = true
         startEdit()                       // points panel + direct editing (move / add / delete points)
@@ -572,23 +651,50 @@ final class AppModel: ObservableObject {
 
     /// First and last track point inside the map view: the graph below zooms to that stretch.
     func updateProfileWindow() {
-        func set(_ w: (lo: Double, hi: Double)?) {
+        func set(_ w: (lo: Double, hi: Double)?, _ list: [(lo: Double, hi: Double)]) {
+            let sameList = list.count == profileWindows.count && zip(list, profileWindows).allSatisfy { abs($0.lo - $1.lo) < 1 && abs($0.hi - $1.hi) < 1 }
+            if !sameList { profileWindows = list }
             if let a = w, let b = profileWindow, abs(a.lo - b.lo) < 1, abs(a.hi - b.hi) < 1 { return }
             if w == nil, profileWindow == nil { return }
             profileWindow = w
         }
-        guard let p = profile, showProfile, p.dist.count > 2, p.lat.count == p.dist.count, p.lon.count == p.dist.count else { set(nil); return }
+        guard let p = profile, showProfile, p.dist.count > 2, p.lat.count == p.dist.count, p.lon.count == p.dist.count else { set(nil, []); return }
         let (x0, y0) = view.world(.zero), (x1, y1) = view.world(CGPoint(x: view.width, y: view.height))
-        var first = -1, last = -1
-        for i in 0..<p.dist.count {
-            let x = Merc.x(lon: p.lon[i])
-            guard x >= x0, x <= x1 else { continue }
-            let y = Merc.y(lat: p.lat[i])
-            if y >= y0, y <= y1 { if first < 0 { first = i }; last = i }
+        let (minX, maxX, minY, maxY) = (min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1))
+        func inside(_ x: Double, _ y: Double) -> Bool { x >= minX && x <= maxX && y >= minY && y <= maxY }
+        /// Does the segment cross the visible part of the map? (Liang–Barsky)
+        func crosses(_ ax: Double, _ ay: Double, _ bx: Double, _ by: Double) -> Bool {
+            if max(ax, bx) < minX || min(ax, bx) > maxX || max(ay, by) < minY || min(ay, by) > maxY { return false }
+            if inside(ax, ay) || inside(bx, by) { return true }
+            var t0 = 0.0, t1 = 1.0
+            let dx = bx - ax, dy = by - ay
+            for (pp, qq) in [(-dx, ax - minX), (dx, maxX - ax), (-dy, ay - minY), (dy, maxY - ay)] {
+                if pp == 0 { if qq < 0 { return false } }
+                else {
+                    let r = qq / pp
+                    if pp < 0 { if r > t1 { return false }; t0 = max(t0, r) } else { if r < t0 { return false }; t1 = min(t1, r) }
+                }
+            }
+            return t0 <= t1
         }
-        guard first >= 0 else { set(nil); return }
-        let lo = p.dist[first], hi = p.dist[last]
-        if hi <= lo || (lo <= 1 && hi >= p.totalDistance - 1) { set(nil) } else { set((lo, hi)) }
+        var runs: [(lo: Double, hi: Double)] = []
+        var open: Double?
+        var allInside = true
+        var px = Merc.x(lon: p.lon[0]), py = Merc.y(lat: p.lat[0])
+        if !inside(px, py) { allInside = false }
+        for i in 1..<p.dist.count {
+            let x = Merc.x(lon: p.lon[i]), y = Merc.y(lat: p.lat[i])
+            if !inside(x, y) { allInside = false }
+            if crosses(px, py, x, y) {
+                if open == nil { open = p.dist[i - 1] }
+                if i == p.dist.count - 1 { runs.append((open!, p.dist[i])); open = nil }
+            } else if let o = open { runs.append((o, p.dist[i - 1])); open = nil }
+            px = x; py = y
+        }
+        // the whole track is in view (or none of it): no shading
+        guard !allInside, let first = runs.first, let last = runs.last else { set(nil, []); return }
+        let lo = first.lo, hi = last.hi
+        if hi <= lo || (lo <= 1 && hi >= p.totalDistance - 1 && runs.count == 1) { set(nil, []) } else { set((lo, hi), runs) }
     }
 
     func updateProfileIfEditing() { if showProfile, edit != nil { updateProfile() } }
@@ -597,7 +703,7 @@ final class AppModel: ObservableObject {
 
     func updateProfile() {
         profileCursor = nil
-        if let pl = plan { profile = pl.routeDocument()?.profile(); return }       // route planning: the planned route
+        if let pl = plan { profileHighlight = nil; profile = pl.routeDocument()?.profile(); return }       // route planning: the planned route (a new route: the old range is of no use)
         if let e = edit { profile = e.document.profile(); return }
         guard let id = foregroundPath else { profile = nil; return }
         let url = URL(fileURLWithPath: id)
@@ -628,14 +734,58 @@ final class AppModel: ObservableObject {
         if photoViewIndex != nil { photoViewIndex = nil; return }
         if photoStrip != nil { photoStrip = nil; return }
         if measure != nil { measure = nil; return }
+        if let pl = plan {                                 // route planning: closes at once when nothing is unsaved, else asks
+            if pl.hasUnsavedWork {
+                let a = NSAlert()
+                a.messageText = L("Close the route planning?")
+                a.informativeText = L("The planned route has not been saved yet.")
+                a.addButton(withTitle: L("Close Without Saving")); a.addButton(withTitle: L("Cancel"))
+                guard a.runModal() == .alertFirstButtonReturn else { return }
+            }
+            stopPlanning(); return
+        }
         if wptEdit != nil { exitWaypointEdit(); return }
         if edit != nil { exitEditor(); return }
         if showProfile { showProfile = false; return }
+        if !multiSelected.isEmpty {                       // several files marked in the list: ESC takes the marking away
+            multiSelected = []
+            foregroundPath = nil; selection = nil; profileHighlight = nil
+            NotificationCenter.default.post(name: .fileDeselectAll, object: nil)
+            return
+        }
         if foregroundPath != nil || selection != nil {
             foregroundPath = nil          // route is drawn normally again
             selection = nil               // and no longer highlighted in the list
             profileHighlight = nil
         }
+    }
+
+    /// Quitting the program: false when the user wants to stay (to save first).
+    static func confirmQuit() -> Bool {
+        for m in allModels.allObjects {
+            if m.edit?.dirty == true { if !m.confirmLeaveEdit() { return false } }
+            if m.wptEdit?.dirty == true { if !m.confirmLeaveWaypointEdit() { return false } }
+            if let pl = m.plan, pl.hasUnsavedWork {
+                NSApp.activate(ignoringOtherApps: true)
+                let a = NSAlert()
+                let canSave = pl.result != nil
+                a.messageText = L("Save the planned route?")
+                a.informativeText = L("The planned route has not been saved yet.")
+                if canSave { a.addButton(withTitle: L("Save …")) }
+                a.addButton(withTitle: L("Quit Without Saving")); a.addButton(withTitle: L("Cancel"))
+                let r = a.runModal()
+                let first = NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+                let pick = r.rawValue - first                  // 0, 1, 2 in the order of the buttons
+                if canSave && pick == 0 {
+                    let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
+                    m.writePlannedRoute(SaveRouteDraft(profile: L(pl.profile.title), date: f.string(from: Date())))
+                    if pl.hasUnsavedWork { return false }      // the save dialog was cancelled or failed: stay
+                } else if pick == (canSave ? 1 : 0) {
+                    continue                                    // quit without saving
+                } else { return false }
+            }
+        }
+        return true
     }
 
     /// Returns true if it is fine to leave the current edit session (saved, discarded, or nothing changed).
@@ -730,7 +880,7 @@ final class AppModel: ObservableObject {
 
     private func write(_ e: EditSession, to url: URL) -> Bool {
         do {
-            try e.document.xml().write(to: url, atomically: true, encoding: .utf8)
+            try e.document.xml().writeKeepingMetadata(to: url)
         } catch {
             let a = NSAlert(); a.messageText = L("Saving failed"); a.informativeText = error.localizedDescription; a.runModal()
             return false

@@ -19,7 +19,7 @@ extension AppModel {
             out.waypoints.append(contentsOf: d.waypoints)
         }
         out.tracks = [GPXTrackData(name: out.name, isRoute: false, segments: segs)]
-        do { try out.xml().write(to: url, atomically: true, encoding: .utf8) }
+        do { try out.xml().writeKeepingMetadata(to: url) }
         catch { let a = NSAlert(); a.messageText = L("Saving failed"); a.informativeText = error.localizedDescription; a.runModal(); return }
         pendingOpen = url.path
         reloadTree()

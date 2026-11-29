@@ -9,6 +9,7 @@ enum OnlineRouter {
     struct Failure: LocalizedError {
         let errorDescription: String?
         var tooLong = false          // the server gave up (time limit): a shorter request may work
+        var unreachable = false      // no connection, or the server does not answer: more requests would only wait again
     }
 
     typealias Pt = (lat: Double, lon: Double)
@@ -21,22 +22,32 @@ enum OnlineRouter {
         case .touringBike: return "profile=trekking"
         case .roadBike: return "profile=fastbike&profile:consider_traffic=0.5"            // busy (federal) roads rather avoided
         case .mountainBike: return "profile=mtb"
-        case .car: return "profile=car-fast&profile:consider_town=1"                       // fast roads, town centres avoided
-        case .motorcycle: return "profile=car-fast&profile:avoid_motorways=1&profile:consider_town=1"
+        // plain car-fast: the extra options (avoid town centres, avoid motorways) make long routes too slow for the public server, which then
+        // stops after 5 seconds and the route has to be cut into pieces, with detours as a result
+        case .car, .motorcycle: return "profile=car-fast"
         }
     }
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 240
-        c.timeoutIntervalForResource = 600
+        // the public server answers within about 8 seconds or stops the calculation itself; a server that says nothing at all is down
+        c.timeoutIntervalForRequest = 30
+        c.timeoutIntervalForResource = 60
+        c.waitsForConnectivity = false
         c.httpAdditionalHeaders = ["User-Agent": "GPX Organizer"]
         return URLSession(configuration: c)
     }()
 
+    /// When the server was last found unreachable: for a short while new requests fail at once instead of each waiting for a timeout.
+    private static let downLock = NSLock()
+    nonisolated(unsafe) private static var downSince: Date?
+    private static func markDown(_ down: Bool) { downLock.lock(); downSince = down ? Date() : nil; downLock.unlock() }
+    private static var recentlyDown: Bool { downLock.lock(); defer { downLock.unlock() }; return downSince.map { -$0.timeIntervalSinceNow < 20 } ?? false }
+
     static func plan(vias: [Pt], profile: RouteProfile, cancelled: () -> Bool) async throws -> RouteResult {
         var result = RouteResult()
         guard vias.count >= 2 else { return result }
+        if recentlyDown { throw Failure(errorDescription: L("Online routing not reachable: %@", L("no answer from the server")), unreachable: true) }
         result.viaIndex = [0]
         for leg in 0..<(vias.count - 1) {
             if cancelled() { throw RouteError.cancelled }
@@ -60,7 +71,9 @@ enum OnlineRouter {
         let motor = profile == .car || profile == .motorcycle
         let guideQ = motor ? "profile=car-fast" : "profile=fastbike"
         var guide: Leg?
-        do { guide = try await fetch(a, b, guideQ, profile, leg: leg) } catch { guide = nil }
+        do { guide = try await fetch(a, b, guideQ, profile, leg: leg) }
+        catch let f as Failure where f.unreachable { throw f }
+        catch { guide = nil }
         var cuts: [Pt] = [a]
         if let g = guide {
             var acc = 0.0
@@ -94,8 +107,13 @@ enum OnlineRouter {
         }
         let (data, resp): (Data, URLResponse)
         do { (data, resp) = try await session.data(from: url) }
-        catch let e as URLError where e.code == .timedOut { throw Failure(errorDescription: L("The online server took too long."), tooLong: true) }
-        catch { throw Failure(errorDescription: L("Online routing not reachable: %@", "\(error.localizedDescription)")) }
+        catch let e as URLError where e.code == .cancelled { throw RouteError.cancelled }
+        catch {
+            markDown(true)
+            throw Failure(errorDescription: L("Online routing not reachable: %@", "\(error.localizedDescription)"), unreachable: true)
+        }
+        markDown(false)
+        guard data.count < 50_000_000 else { throw Failure(errorDescription: L("Invalid request")) }
         let text = String(data: data, encoding: .utf8) ?? ""
         guard (resp as? HTTPURLResponse)?.statusCode == 200, text.contains("<trkpt") else {
             let msg = text.trimmingCharacters(in: .whitespacesAndNewlines)

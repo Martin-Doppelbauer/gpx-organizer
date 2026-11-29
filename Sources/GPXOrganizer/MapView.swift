@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Vision
 import Combine
 import BCCore
 
@@ -8,13 +9,17 @@ struct MapContainer: NSViewRepresentable {
 
     func makeNSView(context: Context) -> MapNSView {
         let v = MapNSView()
-        v.onViewChange = { [weak model] s in model?.view = s; model?.updateProfileWindow() }
+        v.onViewChange = { [weak model] s in model?.view = s }
         v.onPick = { [weak model] id in model?.selectFromMap(id) }
+        v.onPickMarker = { [weak model] id in model?.selectFromMap(id, openProfile: false) }
         v.onOpenProfile = { [weak model] id in model?.openTrack(id, fit: false) }
         v.styleMenu = { [weak model] id in model?.makeStyleMenu(for: [id]) }
         v.onEditChanged = { [weak model] in model?.updateProfileIfEditing() }
-        v.onPhotos = { [weak model] list in model?.openPhotoStrip(list) }
+        v.onPhotos = { [weak model] list, view in model?.openPhotoStrip(list, viewFirst: view) }
         v.onExitEdit = { [weak model] in model?.escape() }
+        v.onHomeIcon = { [weak model] in model?.showHomeIconPicker() }
+        v.onDeleteHome = { [weak model] in model?.deleteHome() }
+        v.onSetHome = { [weak model] lat, lon, name in model?.setHome(lat: lat, lon: lon, name: name) }
         v.onNewMarker = { [weak model] lat, lon in model?.newMarker(lat: lat, lon: lon) }
         v.onStartRoute = { [weak model] lat, lon, name, finish in model?.startRoute(lat: lat, lon: lon, name: name, finish: finish) }
         v.onMoveMarker = { [weak model] f, i, lat, lon in model?.moveMarker(file: f, index: i, lat: lat, lon: lon) }
@@ -47,6 +52,7 @@ struct MapContainer: NSViewRepresentable {
             cur = (Merc.x(lon: p.lon[c]), Merc.y(lat: p.lat[c]))
         }
         v.highlight = Self.highlightPoints(model)
+        v.nameMaps = model.mapsForNames
         if model.photosOn { let r = model.photoItemsForMap(); v.setPhotos(r.items, token: r.token) } else { v.setPhotos([], token: 0) }
         v.colorTrack = model.edit == nil && model.plan == nil ? model.colorTrack : nil
         v.showArrows = model.directionArrows
@@ -63,6 +69,7 @@ struct MapContainer: NSViewRepresentable {
 final class MapNSView: NSView {
     var onViewChange: ((ViewState) -> Void)?
     var onPick: ((String) -> Void)?
+    var onPickMarker: ((String) -> Void)?       // a marker was clicked: the map must not change its size (the next click may be a double-click)
     var onOpenProfile: ((String) -> Void)?
     var onEditChanged: (() -> Void)?
     var onExitEdit: (() -> Void)?
@@ -97,14 +104,17 @@ final class MapNSView: NSView {
     private var cursor: (Double, Double)?
     private var dragVertex: EditSession.Vertex?
     private var plan: PlanSession?
-    var onPhotos: (([PhotoItem]) -> Void)?
+    var onHomeIcon: (() -> Void)?
+    var onDeleteHome: (() -> Void)?
+    var onSetHome: ((Double, Double, String) -> Void)?
+    var onPhotos: (([PhotoItem], Bool) -> Void)?
     var colorTrack: ColorTrack?
     var showArrows = true
     private var photoItems: [PhotoItem] = []
     private var photoToken = 0
     private var photoStamps: [(rect: CGRect, key: PhotoCell)] = []
     private var photoDown: PhotoCell?
-    private let photoCell: CGFloat = 84
+    private let photoCell: CGFloat = 120          // photos closer together than this (on the screen) share one stamp
     struct PhotoCell: Hashable { let x: Int; let y: Int }
 
     func setPhotos(_ items: [PhotoItem], token: Int) {
@@ -112,19 +122,50 @@ final class MapNSView: NSView {
         photoToken = token; photoItems = items; needsDisplay = true
     }
 
-    private func cellOf(_ p: CGPoint) -> PhotoCell { PhotoCell(x: Int(floor(p.x / photoCell)), y: Int(floor(p.y / photoCell))) }
+    /// The grid sits on the map (not on the screen): moving the map moves the stamps with it, no photo changes its stamp while panning.
+    /// Only a change of the zoom regroups the photos.
+    private var photoGridSize: Double { pow(2, floor(log2(max(1, state.worldSize / Double(photoCell))) * 2) / 2) }
+    private func cellOf(_ it: PhotoItem, size: Double? = nil) -> PhotoCell {
+        // cells per world width: in steps of √2 of the zoom, so that the groups change in a few steps and not with every bit of zooming
+        let n = size ?? photoGridSize
+        return PhotoCell(x: Int(floor(it.x * n)), y: Int(floor(it.y * n)))
+    }
 
     /// One stamp per grid cell (the cell size is fixed on the screen, so zooming in resolves positions more finely).
+    /// The home point as a marker (a small house).
+    private func drawHome(_ ctx: CGContext) {
+        guard let h = HomePoint.info else { return }
+        let pt = state.screen(mx: Merc.x(lon: h.lon), my: Merc.y(lat: h.lat))
+        guard pt.x > -20, pt.y > -20, pt.x < Double(state.width) + 20, pt.y < Double(state.height) + 20 else { return }
+        drawMarker(ctx, at: pt, rgb: IconStyle.rgb(ofIcon: h.icon) ?? [0.55, 0.33, 0.15], icon: IconCatalog.symbol(for: h.icon), k: 1, sizeFactor: Self.homeSize)
+        // the label below the marker, in the language of the program
+        let str = NSAttributedString(string: L("Home"), attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.labelColor])
+        let sz = str.size()
+        let r = CGRect(x: pt.x - sz.width / 2 - 5, y: pt.y + 9 * MarkerSize.factor * Self.homeSize + 3, width: sz.width + 10, height: sz.height + 2)
+        ctx.saveGState()
+        ctx.setFillColor(NSColor.windowBackgroundColor.withAlphaComponent(0.88).cgColor)
+        ctx.addPath(CGPath(roundedRect: r, cornerWidth: 5, cornerHeight: 5, transform: nil)); ctx.fillPath()
+        ctx.restoreGState()
+        str.draw(at: CGPoint(x: r.minX + 5, y: r.minY + 1))
+    }
+    private static let homeSize: CGFloat = 1.4              // the largest marker size
+    private func homeHit(_ p: CGPoint) -> Bool {
+        guard let h = HomePoint.info else { return false }
+        let q = state.screen(mx: Merc.x(lon: h.lon), my: Merc.y(lat: h.lat))
+        return hypot(q.x - p.x, q.y - p.y) <= 9 * Double(MarkerSize.factor) * Double(Self.homeSize) + 4
+    }
+
     private func drawPhotos(_ ctx: CGContext) {
         photoStamps = []
         guard !photoItems.isEmpty, edit == nil, plan == nil, measure == nil, wptEdit == nil else { return }
         struct Acc { var n = 0; var sx = 0.0; var sy = 0.0; var newest: Int = 0 }
         var cells: [PhotoCell: Acc] = [:]
-        let b = bounds.insetBy(dx: -photoCell, dy: -photoCell)
+        let gridSize = photoGridSize
+        let b = bounds.insetBy(dx: -photoCell * 1.5, dy: -photoCell * 1.5)
         for (i, it) in photoItems.enumerated() {
             let p = state.screen(mx: it.x, my: it.y)
             guard b.contains(p) else { continue }
-            let k = cellOf(p)
+            let k = cellOf(it, size: gridSize)
             var a = cells[k] ?? Acc()
             if a.n == 0 || it.date > photoItems[a.newest].date { a.newest = i }
             a.n += 1; a.sx += Double(p.x); a.sy += Double(p.y)
@@ -172,7 +213,8 @@ final class MapNSView: NSView {
     }
 
     private func photos(in cell: PhotoCell) -> [PhotoItem] {
-        photoItems.filter { cellOf(state.screen(mx: $0.x, my: $0.y)) == cell }
+        let n = photoGridSize
+        return photoItems.filter { cellOf($0, size: n) == cell }
     }
     private var measure: MeasureSession?
     private var measureSink: AnyCancellable?
@@ -226,6 +268,7 @@ final class MapNSView: NSView {
             dragVertex = nil
         }
         self.cursor = cursor
+        refreshCursor()
         if map?.id != self.map?.id { self.map = map; mapLayer.clear() }
         self.tracks = tracks
         self.foreground = foreground
@@ -239,7 +282,7 @@ final class MapNSView: NSView {
     private var overlayKey: String {
         var x = 0
         for t in tracks { x ^= ObjectIdentifier(t).hashValue &+ (t.iconOverride?.hashValue ?? 0) &+ (t.embeddedIconColor?.hashValue ?? 0) }
-        return "\(tracks.count)|\(x)|\(foreground ?? "")|\(multiSelected.sorted().joined(separator: ","))|\(edit?.url.path ?? "")|\(styles.hashValue)|\(GPXFile.kindColorsRevision)|\(MarkerSize.index)|\(MarkerDrag.key)"
+        return "\(tracks.count)|\(x)|\(foreground ?? "")|\(multiSelected.sorted().joined(separator: ","))|\(edit?.url.path ?? "")|\(styles.hashValue)|\(GPXFile.kindColorsRevision)|\(MarkerSize.index)|\(TrackWidth.index)|\(MarkerDrag.key)"
     }
 
     /// Margin factor: layers are rendered larger than the view so small pans need no new render.
@@ -258,7 +301,7 @@ final class MapNSView: NSView {
             if !mapLayer.covers(state, key: k) { mapForRender = m; mapLayer.request(expanded(state), scale: scale, key: k) }
         }
         let k = overlayKey
-        if !trackLayer.covers(state, key: k) {
+        if !tracks.isEmpty, !trackLayer.covers(state, key: k) {
             let skip: Set<String> = edit.map { [$0.url.path] } ?? Set(foreground.map { [$0] } ?? []).union(multiSelected)
             trackJob = (tracks, styles, skip)
             trackLayer.request(expanded(state), scale: scale, key: k)
@@ -269,8 +312,31 @@ final class MapNSView: NSView {
         super.layout()
         let w = Int(bounds.width), h = Int(bounds.height)
         if w != state.width || h != state.height, w > 0, h > 0 {
+            let oldH = state.height, oldW = state.width
             state.width = w; state.height = h
+            if hadLayout { keepMapInPlace(oldWidth: oldW, oldHeight: oldH) }
+            hadLayout = true
             notify(); refreshLayers()
+        }
+    }
+
+    private var hadLayout = false
+    private var lastClick: (mx: Double, my: Double, x: CGFloat, y: CGFloat, time: Date)?
+
+    /// A panel at the bottom (profile, photos …) or at the right appears or goes away and changes the size of the map: the map stays where it is
+    /// (its top and left edge are kept). Only when the point that was just clicked would lie under the new panel, the map moves so that it stays in view.
+    private func keepMapInPlace(oldWidth oldW: Int, oldHeight oldH: Int) {
+        let newW = state.width, newH = state.height
+        state.mx += Double(newW - oldW) / (2 * state.worldSize)
+        state.my += Double(newH - oldH) / (2 * state.worldSize)
+        guard newH < oldH || newW < oldW, let c = lastClick, Date().timeIntervalSince(c.time) < 1.5 else { return }
+        // clicked in the upper two thirds / the left three quarters: nothing moves; farther down or right (or where the panel now is) the point is brought into view
+        if newH < oldH, c.y > CGFloat(oldH) * 2 / 3 || c.y > CGFloat(newH) - 30 {
+            state.my += Double(c.y - CGFloat(newH) / 2) / state.worldSize
+            state.my = max(0.001, min(0.999, state.my))
+        }
+        if newW < oldW, c.x > CGFloat(oldW) * 3 / 4 || c.x > CGFloat(newW) - 30 {
+            state.mx += Double(c.x - CGFloat(newW) / 2) / state.worldSize
         }
     }
 
@@ -313,7 +379,7 @@ final class MapNSView: NSView {
         // bitmap is top-left origin; view is flipped, so flip locally to draw upright
         let r = CGRect(x: Double(c.x) - w / 2, y: Double(c.y) - h / 2, width: w, height: h)
         ctx.translateBy(x: r.minX, y: r.maxY); ctx.scaleBy(x: 1, y: -1)
-        ctx.interpolationQuality = .medium
+        ctx.interpolationQuality = abs(k - 1) < 0.001 ? .none : .low       // unscaled: a plain copy
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: r.width, height: r.height))
         ctx.restoreGState()
     }
@@ -356,7 +422,7 @@ final class MapNSView: NSView {
             let img = dark ? DarkMap.tile(original, key: key) : original
             ctx.saveGState()
             ctx.translateBy(x: r.minX, y: r.maxY); ctx.scaleBy(x: 1, y: -1)
-            ctx.interpolationQuality = .high
+            ctx.interpolationQuality = .low                 // map tiles are drawn about 1:1; the better quality only costs time while panning
             ctx.draw(img, in: CGRect(x: 0, y: 0, width: r.width, height: r.height))
             ctx.restoreGState()
         }
@@ -436,9 +502,10 @@ final class MapNSView: NSView {
             }
         }
         drawMapNotice(ctx)
-        drawLayer(ctx, trackLayer)
+        if !tracks.isEmpty { drawLayer(ctx, trackLayer) }                    // without tracks the layer is only an empty picture
         drawTracks(ctx)
         drawPhotos(ctx)
+        drawHome(ctx)
         if let ct = colorTrack, ct.path == foreground { drawColorLegend(ctx, ct) }
         drawHover(ctx)
     }
@@ -446,7 +513,7 @@ final class MapNSView: NSView {
     /// A selected track: white casing, its color on top, start/end markers; only the primary one carries the profile highlight.
     private func drawSelectedTrack(_ ctx: CGContext, _ f: GPXFile, _ p: CGPath, primary: Bool) {
         let st = styles[f.id]
-        let w = CGFloat(st?.width ?? 2.2)
+        let w = CGFloat(st?.width ?? 3.2) * TrackWidth.factor
         let line = (w + 2.6) * selectionBoost
         ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.95)); ctx.setLineWidth(line + 4.5)
         ctx.addPath(p); ctx.strokePath()
@@ -613,6 +680,7 @@ final class MapNSView: NSView {
             ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.95)); ctx.setLineWidth(9); ctx.addPath(path); ctx.strokePath()
             ctx.setStrokeColor(CGColor(red: 0.12, green: 0.42, blue: 0.95, alpha: 1)); ctx.setLineWidth(5.5); ctx.addPath(path); ctx.strokePath()
         }
+        drawHighlight(ctx, width: 7)           // the range chosen in the elevation profile
         for (i, v) in pl.vias.enumerated() {
             let pt = state.screen(mx: Merc.x(lon: v.lon), my: Merc.y(lat: v.lat))
             let col: CGColor = i == 0 ? CGColor(red: 0.1, green: 0.65, blue: 0.2, alpha: 1)
@@ -684,9 +752,9 @@ final class MapNSView: NSView {
                     handles.append((pt, sel))
                 }
             }
-            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.95)); ctx.setLineWidth(4.8 * selectionBoost + 4)
+            ctx.setStrokeColor(CGColor(gray: 1, alpha: 0.95)); ctx.setLineWidth(4.8 * TrackWidth.factor * selectionBoost + 4)
             ctx.addPath(path); ctx.strokePath()
-            ctx.setStrokeColor(col); ctx.setLineWidth(4.8 * selectionBoost)
+            ctx.setStrokeColor(col); ctx.setLineWidth(4.8 * TrackWidth.factor * selectionBoost)
             ctx.addPath(path); ctx.strokePath()
         }
         drawHighlight(ctx, width: 4.8 * selectionBoost + 3)
@@ -759,9 +827,23 @@ final class MapNSView: NSView {
 
     private var pendingAdd = false
 
+    // MARK: mouse pointer: an open hand over the map (a closed one while it is moved); an arrow while a click does something else
+    // (route planning, measuring, editing points)
+    private var cursorFree: Bool { plan == nil && measure == nil && edit == nil && wptEdit == nil }
+    private var lastCursorFree = true
+    private var panningNow = false
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: panningNow ? .closedHand : (cursorFree ? .openHand : .arrow))   // the map is moved by dragging in every mode
+    }
+    private func refreshCursor() {
+        if cursorFree != lastCursorFree { lastCursorFree = cursorFree; window?.invalidateCursorRects(for: self) }
+    }
+
     override func mouseDown(with e: NSEvent) {
         hideHover()
         downPoint = convert(e.locationInWindow, from: nil); dragged = false
+        let cw = state.world(downPoint); lastClick = (cw.0, cw.1, downPoint.x, downPoint.y, Date())
         window?.makeFirstResponder(self)
         pendingAdd = false
         if measure != nil { pendingAdd = true; return }
@@ -851,9 +933,13 @@ final class MapNSView: NSView {
             }
             return
         }
-        if dragged { pan(dx: Double(e.deltaX), dy: Double(e.deltaY)) }
+        if dragged {
+            if !panningNow { panningNow = true; window?.invalidateCursorRects(for: self); NSCursor.closedHand.set() }
+            pan(dx: Double(e.deltaX), dy: Double(e.deltaY))
+        }
     }
     override func mouseUp(with e: NSEvent) {
+        defer { panningNow = false; window?.invalidateCursorRects(for: self); (cursorFree ? NSCursor.openHand : NSCursor.arrow).set() }
         if let ms = measure {
             if pendingAdd, !dragged { let (mx, my) = state.world(downPoint); ms.add(lat: Merc.lat(y: my), lon: Merc.lon(x: mx)) }
             pendingAdd = false
@@ -894,7 +980,7 @@ final class MapNSView: NSView {
         }
         if let c = photoDown {
             photoDown = nil
-            if !dragged { let list = photos(in: c); if !list.isEmpty { onPhotos?(list) } }
+            if !dragged { let list = photos(in: c); if !list.isEmpty { onPhotos?(list, e.clickCount >= 2) } }
             return
         }
         if suppressUp { suppressUp = false; return }
@@ -905,7 +991,7 @@ final class MapNSView: NSView {
                 onMoveMarker?(h.file.id, h.w.index, Merc.lat(y: pos.1), Merc.lon(x: pos.0))
             } else {
                 if MarkerDrag.hidden != nil { MarkerDrag.hidden = nil; refreshLayers() }
-                if e.clickCount == 1 { onPick?(h.file.id) }
+                if e.clickCount == 1 { onPickMarker?(h.file.id) }
             }
             return
         }
@@ -929,6 +1015,16 @@ final class MapNSView: NSView {
             let a = MenuAction(run); menuActions.append(a)
             let i = NSMenuItem(title: title, action: #selector(MenuAction.fire), keyEquivalent: ""); i.target = a; return i
         }
+        if homeHit(p), let h = HomePoint.info {                       // the home point: change its icon, delete it, start or finish a route there
+            let m = NSMenu()
+            m.addItem(item(L("Change Icon …")) { [weak self] in self?.onHomeIcon?() })
+            m.addItem(item(L("Delete Home Point")) { [weak self] in self?.onDeleteHome?() })
+            m.addItem(.separator())
+            let nm = h.name.isEmpty ? L("Home") : h.name
+            m.addItem(item(L("Start Route Here")) { [weak self] in self?.onStartRoute?(h.lat, h.lon, nm, false) })
+            m.addItem(item(L("Finish Route Here")) { [weak self] in self?.onStartRoute?(h.lat, h.lon, nm, true) })
+            return m
+        }
         let (mx, my) = state.world(p)
         var lat = Merc.lat(y: my), lon = Merc.lon(x: mx), name = ""
         let hit = markerHit(p)
@@ -944,27 +1040,29 @@ final class MapNSView: NSView {
             m.addItem(item(L("Start Route Here")) { pl.startAt(lat: lat, lon: lon, name: name) })
             m.addItem(item(L("Add Route Point Here")) { pl.addVia(lat: lat, lon: lon, name: name) })
             m.addItem(item(L("Finish Route Here")) { pl.finishAt(lat: lat, lon: lon, name: name) })
+            m.addItem(item(L("Set Home Point Here")) { [weak self] in self?.onSetHome?(lat, lon, name) })
             return m
         }
         let newItem = item(L("New Marker")) { [weak self] in self?.onNewMarker?(Merc.lat(y: my), Merc.lon(x: mx)) }
         let startItem = item(L("Start Route Here")) { [weak self] in self?.onStartRoute?(lat, lon, name, false) }
         let finishItem = item(L("Finish Route Here")) { [weak self] in self?.onStartRoute?(lat, lon, name, true) }
+        let homeItem = item(L("Set Home Point Here")) { [weak self] in self?.onSetHome?(lat, lon, name) }
         if let h = hit {
-            onPick?(h.file.id)
+            onPickMarker?(h.file.id)
             let m = NSMenu()
             let head = NSMenuItem(title: L("File: %@", h.file.url.lastPathComponent), action: nil, keyEquivalent: "")
             head.isEnabled = false; m.addItem(head); m.addItem(.separator())
             m.addItem(item(L("Edit Marker …")) { [weak self] in self?.onEditMarker?(h.file.id, h.w.index) })
             m.addItem(item(L("Delete Marker …")) { [weak self] in self?.onDeleteMarker?(h.file.id, h.w.index) })
-            m.addItem(.separator()); m.addItem(startItem); m.addItem(finishItem)
+            m.addItem(.separator()); m.addItem(startItem); m.addItem(finishItem); m.addItem(homeItem)
             m.addItem(.separator()); m.addItem(newItem)
             return m
         }
         if let id = pickTrack(p) {
             onPick?(id)
-            if let m = styleMenu?(id) { m.addItem(.separator()); m.addItem(startItem); m.addItem(finishItem); m.addItem(newItem); return m }
+            if let m = styleMenu?(id) { m.addItem(.separator()); m.addItem(startItem); m.addItem(finishItem); m.addItem(homeItem); m.addItem(newItem); return m }
         }
-        let m = NSMenu(); m.addItem(startItem); m.addItem(finishItem); m.addItem(.separator()); m.addItem(newItem); return m
+        let m = NSMenu(); m.addItem(startItem); m.addItem(finishItem); m.addItem(homeItem); m.addItem(.separator()); m.addItem(newItem); return m
     }
 
     /// The marker under the pointer (top-most first).
@@ -989,6 +1087,24 @@ final class MapNSView: NSView {
             default: break
             }
         }
+        // Page Up / Page Down: one zoom level in / out around the centre of the map
+        if e.keyCode == 116 || e.keyCode == 121, e.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            zoom(by: e.keyCode == 116 ? 2 : 0.5, at: CGPoint(x: Double(state.width) / 2, y: Double(state.height) / 2))
+            hideHover()
+            return
+        }
+        // arrow keys move the map (Shift: farther); the view moves in the direction of the arrow
+        if (123...126).contains(e.keyCode), e.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            let step: Double = e.modifierFlags.contains(.shift) ? 360 : 90
+            switch e.keyCode {
+            case 123: pan(dx: step, dy: 0)
+            case 124: pan(dx: -step, dy: 0)
+            case 125: pan(dx: 0, dy: -step)
+            default: pan(dx: 0, dy: step)
+            }
+            hideHover()
+            return
+        }
         super.keyDown(with: e)
     }
     override func scrollWheel(with e: NSEvent) {
@@ -1010,15 +1126,50 @@ final class MapNSView: NSView {
         zoom(by: 1 + Double(e.magnification), at: convert(e.locationInWindow, from: nil)) }
     // MARK: hover tooltip (all tracks under the pointer)
 
+    private var hoverToken = 0
+    /// The installed Garmin maps in the order they are asked for names (the selected one first).
+    var nameMaps: [GarminMap] = []
+    private var nameTimer: Timer?
+
     private func hideHover() {
+        hoverToken += 1
+        nameTimer?.invalidate(); nameTimer = nil
         hoverTimer?.invalidate(); hoverTimer = nil
         if !hoverLines.isEmpty { hoverLines = []; hoverIsMarker = false; needsDisplay = true }
     }
 
+    private var lastMovePoint = CGPoint(x: -1, y: -1)
+
     override func mouseMoved(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        // a "move" to the same place (the system sends one after the view was redrawn) must not cancel what is being looked up
+        if hypot(p.x - lastMovePoint.x, p.y - lastMovePoint.y) < 1.5 { return }
+        lastMovePoint = p
         hideHover()
         guard edit == nil, plan == nil, measure == nil else { return }
-        let p = convert(e.locationInWindow, from: nil)
+        // names and road numbers from the installed Garmin maps: almost at once (the slower hints for tracks and markers follow)
+        if UserDefaults.standard.object(forKey: "hoverPlaceNames") as? Bool ?? true, !nameMaps.isEmpty || !LocalRouting.shared.isEmpty {
+            let token = hoverToken
+            nameTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: false) { [weak self] _ in
+                guard let self, token == self.hoverToken else { return }
+                if self.markerHit(p) != nil || !self.tracksDescription(at: p).isEmpty { return }       // those have their own hint
+                let (mx, my) = self.state.world(p)
+                let lat = Merc.lat(y: my), lon = Merc.lon(x: mx), ws = self.state.worldSize
+                let maps = self.nameMaps
+                DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+                    // the Garmin-compatible maps first (their files are small and quick), then the downloaded routing regions
+                    let text = MapNames.lookup(maps: maps, lat: lat, lon: lon, worldSize: ws)?.title ?? LocalRouting.shared.nameAt(lat: lat, lon: lon, worldSize: ws)
+                    guard let text else { return }
+                    DispatchQueue.main.async {
+                        guard let self, token == self.hoverToken else { return }
+                        self.hoverIsMarker = true
+                        self.hoverLines = [String(text.prefix(240))]
+                        self.hoverPoint = p
+                        self.needsDisplay = true
+                    }
+                }
+            }
+        }
         hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
             guard let self else { return }
             if let hit = self.markerHit(p) {                          // marker: heading and description as the tooltip
@@ -1037,6 +1188,48 @@ final class MapNSView: NSView {
             }
             let lines = self.tracksDescription(at: p)
             if !lines.isEmpty { self.hoverIsMarker = false; self.hoverLines = lines; self.hoverPoint = p; self.needsDisplay = true }
+            else if self.hoverLines.isEmpty { self.showPlaceName(at: p) }          // nothing in the Garmin maps: read the name from the picture
+        }
+    }
+
+    /// The pointer rests on the map where no track or marker is: the name written on the map there (read from the picture of the map on
+    /// this computer with the system's text recognition: no internet, nothing is sent anywhere).
+    private func showPlaceName(at p: CGPoint) {
+        guard UserDefaults.standard.object(forKey: "hoverPlaceNames") as? Bool ?? true else { return }
+        let token = hoverToken
+        let area = CGRect(x: p.x - 160, y: p.y - 60, width: 320, height: 120).intersection(bounds)
+        guard area.width > 30, area.height > 20, let rep = bitmapImageRepForCachingDisplay(in: area) else {
+            return }
+        cacheDisplay(in: area, to: rep)
+        guard let img = rep.cgImage else {
+            return }
+        let sx = CGFloat(img.width) / area.width, sy = CGFloat(img.height) / area.height
+        let target = CGPoint(x: (p.x - area.minX) * sx, y: (p.y - area.minY) * sy)       // pointer in the picture (pixels, from the top)
+        let reach = 9 * sx                                                                // how far from the writing the pointer may be
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let req = VNRecognizeTextRequest()
+            req.recognitionLevel = .accurate
+            req.usesLanguageCorrection = false
+            try? VNImageRequestHandler(cgImage: img).perform([req])
+            var best: (String, CGFloat)?
+            for o in req.results ?? [] {
+                guard let c = o.topCandidates(1).first, c.confidence >= 0.4 else { continue }
+                let text = c.string.trimmingCharacters(in: .whitespaces)
+                guard text.filter({ $0.isLetter }).count >= 2 else { continue }           // not only numbers (heights, distances)
+                let bb = o.boundingBox
+                let r = CGRect(x: bb.minX * CGFloat(img.width), y: (1 - bb.maxY) * CGFloat(img.height), width: bb.width * CGFloat(img.width), height: bb.height * CGFloat(img.height))
+                let dx = max(r.minX - target.x, 0, target.x - r.maxX), dy = max(r.minY - target.y, 0, target.y - r.maxY)
+                let d = hypot(dx, dy)
+                if d <= reach, best == nil || d < best!.1 { best = (text, d) }
+            }
+            guard let name = best?.0 else { return }
+            await MainActor.run {
+                guard let self, token == self.hoverToken else { return }
+                self.hoverIsMarker = true
+                self.hoverLines = [name]
+                self.hoverPoint = p
+                self.needsDisplay = true
+            }
         }
     }
 
@@ -1082,15 +1275,20 @@ final class MapNSView: NSView {
 
     private func drawHover(_ ctx: CGContext) {
         guard !hoverLines.isEmpty else { return }
-        let font = NSFont.systemFont(ofSize: 12)
         let head = hoverLines.count > 1 && !hoverIsMarker ? L("%@ Tracks", "\(hoverLines.count)") : ""
         var rows = hoverLines
         if !head.isEmpty { rows.insert(head, at: 0) }
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.labelColor]
-        let strings = rows.enumerated().map { NSAttributedString(string: $0.element, attributes: ((hoverLines.count > 1 || hoverIsMarker) && $0.offset == 0) ? [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor] : attrs) }
-        let w = (strings.map { $0.size().width }.max() ?? 100) + 16
-        let lh: CGFloat = 17
-        let h = CGFloat(strings.count) * lh + 10
+        let wrap = NSMutableParagraphStyle(); wrap.lineBreakMode = .byWordWrapping
+        let normal: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor, .paragraphStyle: wrap]
+        let bold: [NSAttributedString.Key: Any] = [.font: NSFont.boldSystemFont(ofSize: 12), .foregroundColor: NSColor.labelColor, .paragraphStyle: wrap]
+        let strings = rows.enumerated().map { NSAttributedString(string: $0.element, attributes: ((hoverLines.count > 1 || hoverIsMarker) && $0.offset == 0) ? bold : normal) }
+        // long texts are broken into several lines
+        let maxText = max(120, min(380, bounds.width - 40))
+        let opts: NSString.DrawingOptions = [.usesLineFragmentOrigin, .usesFontLeading]
+        let boxes = strings.map { $0.boundingRect(with: CGSize(width: maxText, height: 10_000), options: opts) }
+        let w = (boxes.map { ceil($0.width) }.max() ?? 100) + 16
+        let heights = boxes.map { ceil($0.height) }
+        let h = heights.reduce(0, +) + CGFloat(max(0, strings.count - 1)) * 2 + 10
         var x = hoverPoint.x + 14, y = hoverPoint.y + 18
         if x + w > bounds.width - 4 { x = max(4, hoverPoint.x - w - 8) }
         if y + h > bounds.height - 4 { y = max(4, hoverPoint.y - h - 8) }
@@ -1098,7 +1296,11 @@ final class MapNSView: NSView {
         let path = NSBezierPath(roundedRect: r, xRadius: 6, yRadius: 6)
         NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill(); path.fill()
         NSColor.separatorColor.setStroke(); path.lineWidth = 0.8; path.stroke()
-        for (i, str) in strings.enumerated() { str.draw(at: CGPoint(x: r.minX + 8, y: r.minY + 5 + CGFloat(i) * lh)) }
+        var ty = r.minY + 5
+        for (i, str) in strings.enumerated() {
+            str.draw(with: CGRect(x: r.minX + 8, y: ty, width: w - 16, height: heights[i]), options: opts)
+            ty += heights[i] + 2
+        }
     }
 
     /// Nearest visible track within a few pixels of `p` (foreground track has priority).

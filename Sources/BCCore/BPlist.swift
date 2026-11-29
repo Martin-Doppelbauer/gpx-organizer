@@ -24,11 +24,16 @@ struct BPlist {
     }
 
     private func be(_ o: Int, _ n: Int) -> Int { Int(truncatingIfNeeded: beU(o, n)) }
-    private func beU(_ o: Int, _ n: Int) -> UInt64 { var v: UInt64 = 0; for k in 0..<min(n, 8) where o + k < d.count { v = v << 8 | UInt64(d[o + k]) }; return v }
+    private func beU(_ o: Int, _ n: Int) -> UInt64 { var v: UInt64 = 0; for k in 0..<min(n, 8) where o + k >= 0 && o + k < d.count { v = v << 8 | UInt64(d[o + k]) }; return v }
+
+    /// Objects being read right now (a damaged file may contain an array that holds itself: that must not recurse forever).
+    private var inProgress = Set<Int>()
 
     mutating func object(_ index: Int) -> Value {
         if let c = cache[index] { return c }
+        guard inProgress.count < 128, inProgress.insert(index).inserted else { return .null }
         let v = parse(index)
+        inProgress.remove(index)
         cache[index] = v
         return v
     }
@@ -36,14 +41,17 @@ struct BPlist {
     private mutating func parse(_ index: Int) -> Value {
         guard index >= 0, index < count else { return .null }
         var p = be(offsetTable + index * offsetSize, offsetSize)
-        guard p < d.count else { return .null }
+        guard p >= 0, p < d.count else { return .null }
         let marker = d[p]; p += 1
         let hi = marker >> 4, lo = Int(marker & 0xF)
-        // length that may be stored in a following int object
+        // length that may be stored in a following int object; a length that does not fit into the file gives an empty value
         func length() -> (Int, Int) {
-            if lo != 0xF { return (lo, p) }
+            if lo != 0xF { return (lo, min(p, d.count)) }
+            guard p < d.count else { return (0, d.count) }
             let m = d[p]; let n = 1 << Int(m & 0xF)
-            return (be(p + 1, n), p + 1 + n)
+            let len = be(p + 1, n), start = p + 1 + n
+            guard n <= 8, len >= 0, len <= d.count, start <= d.count else { return (0, d.count) }
+            return (len, start)
         }
         switch hi {
         case 0x0: return marker == 0x08 ? .bool(false) : marker == 0x09 ? .bool(true) : .null
@@ -59,13 +67,15 @@ struct BPlist {
             return .string(String(data: d.subdata(in: s..<min(d.count, s + n * 2)), encoding: .utf16BigEndian) ?? "")
         case 0x8: return .uid(be(p, lo + 1))
         case 0xA, 0xB:
-            let (n, s) = length()
+            var (n, s) = length()
+            n = min(n, (d.count - s) / refSize)             // not more references than the file can hold
             var out: [Value] = []
             out.reserveCapacity(n)
             for i in 0..<n { out.append(object(be(s + i * refSize, refSize))) }
             return .array(out)
         case 0xD:
-            let (n, s) = length()
+            var (n, s) = length()
+            n = min(n, (d.count - s) / (2 * refSize))
             var out: [String: Value] = [:]
             for i in 0..<n {
                 let k = object(be(s + i * refSize, refSize))
@@ -99,7 +109,7 @@ final class KeyedArchive {
 
     private func resolve(_ i: Int) -> Any? {
         if let m = memo[i] { return m }
-        guard i > 0, i < objects.count, !inProgress.contains(i) else { return nil }
+        guard i > 0, i < objects.count, !inProgress.contains(i), inProgress.count < 128 else { return nil }      // no cycles, no endless depth
         inProgress.insert(i); defer { inProgress.remove(i) }
         let v = convert(objects[i])
         if let v { memo[i] = v }

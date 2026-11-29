@@ -27,17 +27,18 @@ extension AppModel {
 
     static func fold(_ s: String) -> String { s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil) }
 
-    /// Searches the whole folder tree: file name, folder path, track kind, track name, waypoint names and symbols.
-    /// Files not read yet are read first (fast: the whole tree takes about a second).
+    /// Searches the folder shown (with its sub-folders when "Show tracks in subfolders" is on): file name, folder path, track kind,
+    /// track name, waypoint names and symbols. Files not read yet are read first.
     func runSearch(fit doFit: Bool) {
-        guard let tree else { return }
+        guard let tree, let folder = displayedFolder, let base = tree.find(folder) else { return }
+        let sub = includeSubfolders
         let terms = Self.fold(searchQuery).split(separator: " ").map(String.init)
         loadGeneration += 1
         let gen = loadGeneration
         loadingCount = max(loadingCount, 1)
-        let rootPath = tree.id
+        let rootPath = base.id
         Task.detached(priority: .userInitiated) {
-            let all = tree.fileNodesRecursive()
+            let all = sub ? base.fileNodesRecursive() : (base.children ?? []).filter { !$0.isFolder }
             let missing: [URL] = await MainActor.run { all.filter { self.cache[$0.id] == nil && !self.failed.contains($0.id) }.map(\.url) }
             var parsed: [(String, GPXFile?)] = []
             var i = 0

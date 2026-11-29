@@ -5,18 +5,37 @@ import BCCore
 // MARK: saving a planned route
 
 enum RouteSaveMode: Hashable {
-    case track          // complete route: track with all points
+    case track          // track with all points
+    case trackWithWaypoints   // track with all points plus my route points as waypoints (markers)
     case routePoints    // planned route: only the route points, the device calculates the way itself
     case routeWithVias  // planned route with additional via points along the way
 }
 
 final class SaveRouteDraft: ObservableObject, Identifiable {
     let id = UUID()
-    @Published var name: String
-    @Published var mode: RouteSaveMode = .track
-    @Published var waypoints = true          // track: also keep the route points as waypoints
+    @Published var name: String {
+        didSet { if !changingMode, name != autoName { nameEdited = true } }
+    }
+    /// A track is named "Track …", a planned route "Route …" (as long as the name was not typed by hand).
+    @Published var mode: RouteSaveMode = .track {
+        didSet {
+            guard !nameEdited || name == autoName else { return }
+            changingMode = true; name = suggestedName; changingMode = false
+            autoName = name; nameEdited = false
+        }
+    }
     @Published var viaEveryKm = 10.0
-    init(name: String) { self.name = name }
+    private let tail: String                // "<profile> <date>"
+    private var autoName = ""
+    private var nameEdited = false
+    private var changingMode = false
+    var isTrack: Bool { mode == .track || mode == .trackWithWaypoints }
+    private var suggestedName: String { (isTrack ? "Track " : "Route ") + tail }
+    init(profile: String, date: String) {
+        tail = "\(profile) \(date)"
+        name = ""
+        name = suggestedName; autoName = name; nameEdited = false
+    }
 }
 
 /// A point of a saved route.
@@ -82,7 +101,8 @@ extension PlanSession {
     /// Text to save for the chosen mode; nil when there is no route.
     func gpxText(_ d: SaveRouteDraft) -> String? {
         switch d.mode {
-        case .track: return document(name: d.name, waypoints: d.waypoints)?.xml()
+        case .track: return document(name: d.name, waypoints: false)?.xml()
+        case .trackWithWaypoints: return document(name: d.name, waypoints: true)?.xml()
         case .routePoints: let p = routePoints(extraEveryKm: nil); return p.isEmpty ? nil : routeXML(name: d.name, points: p)
         case .routeWithVias: let p = routePoints(extraEveryKm: d.viaEveryKm); return p.isEmpty ? nil : routeXML(name: d.name, points: p)
         }
@@ -99,22 +119,20 @@ struct SaveRouteSheet: View {
             Text("Save Route").font(.headline)
             TextField("Name", text: $d.name)
             Picker("", selection: $d.mode) {
-                Text("Complete route (a track with all points)").tag(RouteSaveMode.track)
-                Text("Planned route (only my route points; the device calculates the way itself)").tag(RouteSaveMode.routePoints)
-                Text("Planned route with additional via points along the way").tag(RouteSaveMode.routeWithVias)
+                Text("Track (with all points)").tag(RouteSaveMode.track)
+                Text("Track (with all points plus waypoints)").tag(RouteSaveMode.trackWithWaypoints)
+                Text("Planned route (only waypoints)").tag(RouteSaveMode.routePoints)
+                Text("Planned route (waypoints plus intermediate points)").tag(RouteSaveMode.routeWithVias)
             }
             .pickerStyle(.radioGroup).labelsHidden()
-            if d.mode == .track {
-                Toggle("For the track: also keep my route points as waypoints", isOn: $d.waypoints).padding(.leading, 20)
-            }
             if d.mode == .routeWithVias {
                 HStack {
-                    Text("A via point about every").padding(.leading, 20)
+                    Text("An intermediate point about every").padding(.leading, 20)
                     TextField("", value: $d.viaEveryKm, format: .number).frame(width: 50).multilineTextAlignment(.trailing)
                     Text("km")
                 }
             }
-            Text(d.mode == .track ? L("A GPX track: the route exactly as calculated here. Large, but every device shows it unchanged.")
+            Text(d.isTrack ? L("A GPX track: the route exactly as calculated here. Large, but every device shows it unchanged.")
                  : L("A GPX route: small. A device or app that supports routes calculates the way between the points itself, with its own maps."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -255,7 +273,7 @@ extension AppModel {
     func startSaveRoute() {
         guard let plan, plan.result != nil else { return }
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-        saveRouteDraft = SaveRouteDraft(name: "Route \(L(plan.profile.title)) \(f.string(from: Date()))")
+        saveRouteDraft = SaveRouteDraft(profile: L(plan.profile.title), date: f.string(from: Date()))
     }
 
     /// Asks where to save, then writes the route in the chosen form.
@@ -266,11 +284,12 @@ extension AppModel {
         p.nameFieldStringValue = d.name + ".gpx"
         p.prompt = L("Save")
         guard p.runModal() == .OK, let url = p.url else { return }
-        do { try text.write(to: url, atomically: true, encoding: .utf8) }
+        do { try text.writeKeepingMetadata(to: url) }
         catch { let a = NSAlert(); a.messageText = L("Saving failed"); a.informativeText = error.localizedDescription; a.runModal(); return }
         saveRouteDraft = nil
-        pendingOpen = url.path
-        reloadTree()
+        plan.markSaved()
+        reloadTree()                                  // planning goes on: the route may be changed and saved again
+        showSavedNotice(url.lastPathComponent)
     }
 
     func startStages() {
@@ -288,7 +307,7 @@ extension AppModel {
             let k = s.endIndex
             var leg = 0
             for i in 0..<(r.viaIndex.count - 1) where k >= r.viaIndex[i] { leg = i }
-            plan.insertNamed(at: leg + 1, lat: r.points[k].lat, lon: r.points[k].lon, name: "Overnight \(n)")
+            plan.insertNamed(at: leg + 1, lat: r.points[k].lat, lon: r.points[k].lon, name: L("Overnight %@", "\(n)"))
             n -= 1
         }
         stagesDraft = nil
@@ -305,30 +324,44 @@ extension AppModel {
         guard p.runModal() == .OK, let folder = p.url else { return }
         let fm = FileManager.default
         var last: URL?
-        for s in d.stages {
-            let name = "\(d.name) – Day \(s.id)"
+        for s in d.stages where s.endIndex >= s.startIndex && s.endIndex < d.points.count {
+            let name = "\(d.name) – " + L("Day %@", "\(s.id)")
             var doc = GPXDocument(name: name)
             let seg = (s.startIndex...s.endIndex).map { i in
                 GPXPoint(lat: d.points[i].lat, lon: d.points[i].lon, ele: i < d.elevations.count ? d.elevations[i] : nil)
             }
             doc.tracks = [GPXTrackData(name: name, isRoute: false, segments: [seg])]
-            doc.waypoints = [GPXWaypoint(point: seg.first!, name: s.id == 1 ? "Start" : "Day \(s.id) start"),
-                             GPXWaypoint(point: seg.last!, name: s.id == d.stages.count ? "End" : "Day \(s.id) end")]
+            doc.waypoints = [GPXWaypoint(point: seg.first!, name: s.id == 1 ? L("Start") : L("Day %@ start", "\(s.id)")),
+                             GPXWaypoint(point: seg.last!, name: s.id == d.stages.count ? L("End") : L("Day %@ end", "\(s.id)"))]
             var url = folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-") + ".gpx")
             var n = 2
             while fm.fileExists(atPath: url.path) { url = folder.appendingPathComponent(name.replacingOccurrences(of: "/", with: "-") + " \(n).gpx"); n += 1 }
-            do { try doc.xml().write(to: url, atomically: true, encoding: .utf8); last = url }
+            do { try doc.xml().writeKeepingMetadata(to: url); last = url }
             catch { let a = NSAlert(); a.messageText = L("Saving failed"); a.informativeText = error.localizedDescription; a.runModal(); return }
         }
         stagesDraft = nil
-        if let last { pendingOpen = last.path }
         reloadTree()
+        if let last { showSavedNotice(last.lastPathComponent) }
+    }
+
+    /// Short message at the top of the map after a route was saved (the planning stays open).
+    private func showSavedNotice(_ name: String) {
+        noticeText = L("Saved: “%@”", "\(name)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.noticeText = nil }
     }
 
     /// Menu: start/finish a route at a point (a marker's position and heading when a marker was clicked).
+    /// The home point: "Finish Route Here" without a start takes it as the start.
+    var homePoint: (lat: Double, lon: Double, name: String)? { HomePoint.info.map { ($0.lat, $0.lon, $0.name) } }
+    func setHome(lat: Double, lon: Double, name: String) { HomePoint.set(lat: lat, lon: lon, name: name); viewRevision += 1 }
+    func deleteHome() { HomePoint.clear(); viewRevision += 1 }
+    func showHomeIconPicker() { iconPickerIDs = []; iconPickerHome = true; iconPickerOpen = true }
+
     func startRoute(lat: Double, lon: Double, name: String, finish: Bool) {
+        let noStart = plan == nil || plan?.vias.isEmpty == true
         if plan == nil { startPlanning() }
         guard let plan else { return }
+        if finish, noStart, let h = homePoint { plan.startAt(lat: h.lat, lon: h.lon, name: h.name.isEmpty ? L("Home") : h.name) }
         if finish { plan.finishAt(lat: lat, lon: lon, name: name) } else { plan.startAt(lat: lat, lon: lon, name: name) }
     }
 }

@@ -29,7 +29,7 @@ extension AppModel {
         case .kml: text = doc.kml()
         case .csv: text = doc.csv()
         }
-        do { try text.write(to: url, atomically: true, encoding: .utf8) }
+        do { try text.writeKeepingMetadata(to: url) }
         catch { let a = NSAlert(); a.messageText = L("Export failed"); a.informativeText = error.localizedDescription; a.runModal() }
     }
 

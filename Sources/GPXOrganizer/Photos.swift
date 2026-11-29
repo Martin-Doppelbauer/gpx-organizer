@@ -18,6 +18,7 @@ struct PhotoEntry: Codable {
     var lon: Double?
     var date: Double
     var camera: String?
+    var acc: Double?          // horizontal accuracy of the position in metres, when the camera recorded it (iPhones do since about 2017)
 }
 
 /// A photo with GPS position, ready for the map.
@@ -27,26 +28,59 @@ struct PhotoItem: Identifiable {
     let mtime: Double
     let date: Date
     let camera: String
+    let acc: Double?
     let lat: Double
     let lon: Double
     let x: Double      // Web-Mercator 0..1
     let y: Double
 
     init(_ e: PhotoEntry) {
-        path = e.path; mtime = e.mtime; date = Date(timeIntervalSince1970: e.date); camera = e.camera ?? ""
+        path = e.path; mtime = e.mtime; date = Date(timeIntervalSince1970: e.date); camera = e.camera ?? ""; acc = e.acc
         lat = e.lat ?? 0; lon = e.lon ?? 0
         x = Merc.x(lon: lon); y = Merc.y(lat: lat)
     }
 
     private static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "d.M.yy HH:mm"; return f }()
     var shortDate: String { Self.fmt.string(from: date) }
+    /// For the strip: the date, and below it the time of day.
+    var dateLine: String { date.formatted(date: .numeric, time: .omitted) }
+    var timeLine: String { date.formatted(date: .omitted, time: .shortened) }
     var longDate: String { date.formatted(date: .complete, time: .standard) }
 }
 
 @MainActor
 final class PhotoStore: ObservableObject {
     static let shared = PhotoStore()
+    /// The photos that are shown: all with a position, except those whose position is less accurate than the chosen limit.
     @Published private(set) var items: [PhotoItem] = []
+    @Published private(set) var hiddenInaccurate = 0
+    private var allItems: [PhotoItem] = []
+    /// Limit for the position error in metres (0 = show all). A phone without a good satellite fix records a position from mobile
+    /// network or Wi-Fi, which can be kilometres off.
+    @Published var maxError: Int = (UserDefaults.standard.object(forKey: "photoMaxError") as? Int) ?? 500 {
+        didSet { UserDefaults.standard.set(maxError, forKey: "photoMaxError"); applyFilter(); NotificationCenter.default.post(name: .photosChanged, object: nil) }
+    }
+    /// The years (newest first) from which photos with a position were found.
+    @Published private(set) var years: [Int] = []
+    /// Only the photos of this year are shown (0 = all years).
+    @Published var year: Int = (UserDefaults.standard.object(forKey: "photoYear") as? Int) ?? 0 {
+        didSet { UserDefaults.standard.set(year, forKey: "photoYear"); applyFilter(); NotificationCenter.default.post(name: .photosChanged, object: nil) }
+    }
+    private func setAll(_ list: [PhotoItem]) {
+        allItems = list
+        let cal = Calendar.current
+        years = Array(Set(list.map { cal.component(.year, from: $0.date) })).sorted(by: >)
+        if year != 0, !list.isEmpty, !years.contains(year) { year = 0; return }       // that year has no photos (any more)
+        applyFilter()
+    }
+    private func applyFilter() {
+        var base = allItems
+        if year != 0 { let cal = Calendar.current; base = base.filter { cal.component(.year, from: $0.date) == year } }
+        if maxError <= 0 { items = base; hiddenInaccurate = 0; return }
+        let limit = Double(maxError)
+        items = base.filter { ($0.acc ?? 0) <= limit }
+        hiddenInaccurate = base.count - items.count
+    }
     @Published var status = ""
     @Published var folderPath: String? = UserDefaults.standard.string(forKey: "photoFolder")
     @Published private(set) var fileCount = 0
@@ -59,7 +93,7 @@ final class PhotoStore: ObservableObject {
     private nonisolated static var indexURL: URL { cacheDir.appendingPathComponent("index.json") }
 
     private struct Index: Codable { var folder: String; var entries: [PhotoEntry]; var rev: Int? = nil }
-    private static let indexRev = 2          // 2: positions are read more carefully (hemisphere, GPS status); older positions are read again
+    private static let indexRev = 5          // 5: a GPS time of 00:00:00 is no date; 4: impossible dates (year before 1990) are replaced by the file date; 3: the accuracy of the position is read too (2: hemisphere, GPS status); older positions are read again
 
     init() {
         NotificationCenter.default.addObserver(forName: .mapsFolderChanged, object: nil, queue: .main) { [weak self] _ in
@@ -87,7 +121,7 @@ final class PhotoStore: ObservableObject {
             let shownCount = max(shown.count, loaded.count)
             await MainActor.run {
                 guard gen == self.generation else { return }
-                self.items = first; self.fileCount = shownCount; NotificationCenter.default.post(name: .photosChanged, object: nil)
+                self.setAll(first); self.fileCount = shownCount; NotificationCenter.default.post(name: .photosChanged, object: nil)
             }
             await self.scan(folder: f, known: loaded, gen: gen)
         }
@@ -100,7 +134,7 @@ final class PhotoStore: ObservableObject {
             NotificationCenter.default.post(name: .photosEnabledChanged, object: nil)
         }
         if let p = url?.path { UserDefaults.standard.set(p, forKey: "photoFolder") } else { UserDefaults.standard.removeObject(forKey: "photoFolder") }
-        items = []; fileCount = 0; status = ""; NotificationCenter.default.post(name: .photosChanged, object: nil)
+        setAll([]); fileCount = 0; status = ""; NotificationCenter.default.post(name: .photosChanged, object: nil)
         started = false
         if url != nil { start() } else { generation += 1; try? FileManager.default.removeItem(at: Self.indexURL) }
     }
@@ -120,21 +154,36 @@ final class PhotoStore: ObservableObject {
         return true
     }
 
+    /// File names of the thumbnails the app writes (a hash in hex + ".jpg").
+    nonisolated static func isThumbName(_ n: String) -> Bool {
+        n.hasSuffix(".jpg") && n.count > 4 && n.dropLast(4).allSatisfy { $0.isHexDigit }
+    }
+
     func clearCache() {
-        try? FileManager.default.removeItem(at: Self.cacheDir)
+        // the folder is named "Photos" inside the cache folder, which may be a freely chosen folder that already holds a "Photos" folder
+        // of the user: only the files the app wrote there are deleted, and the folders only when nothing else is left in them
+        let fm = FileManager.default
+        try? fm.removeItem(at: Self.indexURL)
+        for f in (try? fm.contentsOfDirectory(at: Self.thumbDir, includingPropertiesForKeys: nil)) ?? [] where Self.isThumbName(f.lastPathComponent) {
+            try? fm.removeItem(at: f)
+        }
+        for dir in [Self.thumbDir, Self.cacheDir] {
+            if let rest = try? fm.contentsOfDirectory(atPath: dir.path), rest.allSatisfy({ $0 == ".DS_Store" }) { try? fm.removeItem(at: dir) }
+        }
         PhotoThumbs.shared.clearMemory()
-        if folderPath != nil { items = []; fileCount = 0; NotificationCenter.default.post(name: .photosChanged, object: nil); rescan() }
+        if folderPath != nil { setAll([]); fileCount = 0; NotificationCenter.default.post(name: .photosChanged, object: nil); rescan() }
     }
 
     func cacheUsage() -> String {
         var bytes: Int64 = 0
-        if let en = FileManager.default.enumerator(at: Self.cacheDir, includingPropertiesForKeys: [.fileSizeKey]) {
-            for case let u as URL in en { bytes += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        }
+        let fm = FileManager.default
+        let own = [Self.indexURL] + ((try? fm.contentsOfDirectory(at: Self.thumbDir, includingPropertiesForKeys: nil)) ?? []).filter { Self.isThumbName($0.lastPathComponent) }
+        for u in own { bytes += Int64((try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
         return ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
-    private static let exts: Set<String> = ["jpg", "jpeg", "heic", "heif", "tif", "tiff", "png"]   // RAW formats are ignored on purpose
+    // other RAW formats are ignored on purpose; DNG (the open format: iPhone ProRAW, Android, Leica, drones …) is read
+    private static let exts: Set<String> = ["jpg", "jpeg", "heic", "heif", "tif", "tiff", "png", "dng"]
 
     nonisolated private func scan(folder: String, known: [String: PhotoEntry], gen: Int) async {
         let root = URL(fileURLWithPath: folder)
@@ -161,7 +210,7 @@ final class PhotoStore: ObservableObject {
             let list = entries.filter { $0.lat != nil }.map(PhotoItem.init)
             await MainActor.run {
                 guard gen == self.generation else { return }
-                self.items = list; self.fileCount = entries.count; if final { self.status = "" }; NotificationCenter.default.post(name: .photosChanged, object: nil)
+                self.setAll(list); self.fileCount = entries.count; if final { self.status = "" }; NotificationCenter.default.post(name: .photosChanged, object: nil)
             }
         }
         if total > 0 {
@@ -225,7 +274,9 @@ final class PhotoStore: ObservableObject {
             // GPSStatus "V" = the receiver had no valid fix: the position is the last known one, often far away
             let noFix = (g[kCGImagePropertyGPSStatus] as? String)?.uppercased().hasPrefix("V") == true
             if !noFix, abs(lat) <= 90, abs(lon) <= 180, !(abs(lat) < 0.001 && abs(lon) < 0.001) { e.lat = lat; e.lon = lon }
-            if let ds = g[kCGImagePropertyGPSDateStamp] as? String, let ts = g[kCGImagePropertyGPSTimeStamp] as? String {
+            if let h = g["HPositioningError" as CFString] as? Double, h.isFinite, h >= 0 { e.acc = h }
+            // a time stamp of exactly 00:00:00 is a placeholder of the camera (e.g. with the date 2001-01-01), not a time
+            if let ds = g[kCGImagePropertyGPSDateStamp] as? String, let ts = g[kCGImagePropertyGPSTimeStamp] as? String, !ts.hasPrefix("00:00:00") {
                 gpsUTC = parse(ds + " " + String(ts.prefix(8)), zone: TimeZone(identifier: "UTC")!)
             }
         }
@@ -255,7 +306,8 @@ final class PhotoStore: ObservableObject {
     /// "yyyy:MM:dd HH:mm:ss" (or with dashes).
     nonisolated private static func parse(_ s: String, zone: TimeZone) -> Date? {
         let n = s.split(whereSeparator: { ": -T".contains($0) }).compactMap { Int($0) }
-        guard n.count >= 6 else { return nil }
+        // cameras without a set clock write 0000:00:00 or 1970 / 1899-like dates: not a date, the file date is used instead
+        guard n.count >= 6, (1990...2100).contains(n[0]), (1...12).contains(n[1]), (1...31).contains(n[2]) else { return nil }
         var c = DateComponents(); c.year = n[0]; c.month = n[1]; c.day = n[2]; c.hour = n[3]; c.minute = n[4]; c.second = n[5]
         var cal = Calendar(identifier: .gregorian); cal.timeZone = zone
         return cal.date(from: c)
@@ -399,8 +451,10 @@ extension AppModel {
         if photosOn { photos.start() } else { photoStrip = nil }
     }
 
-    func openPhotoStrip(_ list: [PhotoItem]) {
+    /// `viewFirst` (double-click on a stamp): the first photo of the strip is also opened large, as if it had been clicked in the strip.
+    func openPhotoStrip(_ list: [PhotoItem], viewFirst: Bool = false) {
         photoStrip = list.sorted { $0.date > $1.date }
+        if viewFirst { photoViewIndex = 0 }
         showProfile = showProfile    // the strip replaces the elevation profile while it is open
     }
 }
@@ -420,7 +474,7 @@ struct PhotoStripView: View {
             HStack {
                 Text((items.count == 1 ? L("1 photo here") : L("%@ photos here", "\(items.count)"))).font(.headline)
                 Spacer()
-                Button { model.photoStrip = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                Button { model.photoStrip = nil } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 20)).frame(width: 28, height: 26).contentShape(Rectangle()) }
                     .buttonStyle(.plain).help("Close the photo strip (Esc)")
             }
             GeometryReader { geo in
@@ -443,6 +497,10 @@ struct PhotoStripView: View {
                     }
                 }
                 .clipped()
+                .background(ScrollCatcher { dx, dy in             // two-finger swipe left/right (or the mouse wheel) moves the strip
+                    let d = abs(dx) >= abs(dy) ? dx : dy
+                    pan.offset = min(max(pan.offset - d, 0), maxOffset); pan.start = pan.offset
+                })
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
@@ -476,8 +534,13 @@ struct PhotoThumbView: View {
                 if let i = holder.image { Image(nsImage: i).resizable().scaledToFill() }
             }
             .frame(width: width, height: width * 0.75).clipShape(RoundedRectangle(cornerRadius: 4))
-            Text(item.shortDate).font(.system(size: 10)).foregroundStyle(.secondary)
+            VStack(spacing: 0) {
+                Text(item.dateLine)
+                Text(item.timeLine)
+            }
+            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).monospacedDigit().fixedSize()
         }
+        .frame(width: width)                         // every photo keeps its width, however many are in the strip
         .contentShape(Rectangle())
         .onAppear { if holder.image == nil { PhotoThumbs.shared.load(item) { holder.image = $0 } } }
     }
@@ -513,13 +576,15 @@ struct PhotoViewer: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
+            .background(ScrollCatcher(handler: { dx, dy in swipe(abs(dx) >= abs(dy) ? dx : dy) },
+                                      onBegan: { swipeState.sum = 0; swipeState.done = false }))        // swipe left: next photo, right: the one before
             if items.indices.contains(index) {
                 let it = items[index]
                 VStack(alignment: .leading, spacing: 2) {
                     Text(it.path).textSelection(.enabled).lineLimit(2).truncationMode(.middle)
                     Text(it.longDate)
                     Text(L("Camera: ") + (it.camera.isEmpty ? L("unknown") : it.camera))
-                    Text(String(format: L("Position: %.5f, %.5f"), it.lat, it.lon)).foregroundStyle(.secondary)
+                    Text(String(format: L("Position: %.5f, %.5f"), it.lat, it.lon) + (it.acc.map { "  (" + L("accurate to about %@ m", "\(Int($0.rounded()))") + ")" } ?? "")).foregroundStyle(.secondary)
                 }
                 .font(.callout).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -527,6 +592,21 @@ struct PhotoViewer: View {
         }
         .padding(14).frame(minWidth: 700, idealWidth: 980, minHeight: 560, idealHeight: 760)
         .onAppear(perform: load).onChange(of: model.photoViewIndex) { _ in load() }
+    }
+
+    private final class SwipeState: ObservableObject { var sum: CGFloat = 0; var last = Date.distantPast; var done = false }
+    @StateObject private var swipeState = SwipeState()
+
+    /// One swipe turns one page: the movement is added up, past a threshold the photo changes, and further movement of the same swipe
+    /// (the trackpad keeps scrolling a little after the fingers lift) is ignored until a short pause.
+    private func swipe(_ d: CGFloat) {
+        let now = Date()
+        if now.timeIntervalSince(swipeState.last) > 0.3 { swipeState.sum = 0; swipeState.done = false }
+        swipeState.last = now
+        guard !swipeState.done else { return }
+        swipeState.sum += d
+        if swipeState.sum <= -60 { step(1); swipeState.done = true }
+        else if swipeState.sum >= 60 { step(-1); swipeState.done = true }
     }
 
     private func step(_ d: Int) { let n = index + d; if items.indices.contains(n) { model.photoViewIndex = n } }
@@ -558,9 +638,37 @@ struct PhotoButton: View {
         ToolButton(model.photosOn ? "photo.stack.fill" : "photo.stack", L("Photos on the map (click: on/off, right-click or ⌥-click: options)"), on: model.photosOn) {
             if NSEvent.modifierFlags.contains(.option) { open.on.toggle() } else { model.togglePhotos() }
         }
-        .contextMenu { Button("Photo Options …") { open.on = true } }
+        .overlay(RightClickCatcher { open.on = true })      // a context menu does not open on the toolbar's buttons; the right click opens the options directly
         .popover(isPresented: $open.on) { PhotoPanel().environmentObject(model) }
+        .onReceive(model.menuEvents(.photoOptions)) { _ in open.on = true }           // Map menu
+        .onReceive(model.menuEvents(.photosToggle)) { _ in model.togglePhotos() }
     }
+}
+
+/// Reacts to a right click (or Control-click) on the view it covers. The toolbar takes right clicks for itself (its own menu), so the click
+/// is caught with an event monitor before the toolbar sees it; every other click is left alone.
+struct RightClickCatcher: NSViewRepresentable {
+    let action: () -> Void
+    final class Catcher: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }          // never in the way of ordinary clicks
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { [weak self] e in
+                guard let self, let w = self.window, e.window === w else { return e }
+                let right = e.type == .rightMouseDown || e.modifierFlags.contains(.control)
+                guard right, self.convert(self.bounds, to: nil).contains(e.locationInWindow) else { return e }
+                self.action()
+                return nil
+            }
+        }
+        deinit { if let m = monitor { NSEvent.removeMonitor(m) } }
+    }
+    func makeNSView(context: Context) -> Catcher { let v = Catcher(); v.action = action; return v }
+    func updateNSView(_ v: Catcher, context: Context) { v.action = action }
 }
 
 struct PhotoPanel: View {
@@ -574,6 +682,24 @@ struct PhotoPanel: View {
             Divider()
             Text(store.folderPath ?? L("No photo folder chosen")).lineLimit(2).truncationMode(.middle).font(.caption).foregroundStyle(.secondary)
             Text(L("%@ photos with GPS (of %@ photo files)", "\(store.items.count)", "\(store.fileCount)")).font(.caption)
+            Text("Year").font(.caption).foregroundStyle(.secondary)
+            Picker("", selection: $store.year) {
+                Text("All photos").tag(0)
+                ForEach(store.years, id: \.self) { y in Text(String(y)).tag(y) }
+            }
+            .labelsHidden()
+            Text("Position accuracy").font(.caption).foregroundStyle(.secondary)
+            Picker("", selection: $store.maxError) {
+                Text("All photos").tag(0)
+                Text("Better than 100 m").tag(100)
+                Text("Better than 250 m").tag(250)
+                Text("Better than 500 m").tag(500)
+                Text("Better than 1 km").tag(1000)
+            }
+            .labelsHidden()
+            if store.hiddenInaccurate > 0 {
+                Text(L("%@ photos are hidden because their position is less accurate.", "\(store.hiddenInaccurate)")).font(.caption).foregroundStyle(.orange)
+            }
             if !store.status.isEmpty { Text(store.status).font(.caption).foregroundStyle(.secondary) }
             HStack {
                 Button("Choose Folder …") { store.chooseFolder() }
@@ -606,12 +732,12 @@ struct PhotoSettingsSection: View {
                 Text(store.folderPath ?? L("No folder chosen")).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 Spacer()
                 Button("Choose …") { store.chooseFolder() }
+                Button("Remove Folder") { store.setFolder(nil) }.disabled(store.folderPath == nil)
             }
             HStack {
                 Text(L("%@ photos with GPS, %@ files", "\(store.items.count)", "\(store.fileCount)") + (store.status.isEmpty ? "" : " · " + store.status)).font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("Rescan") { store.rescan() }.disabled(store.folderPath == nil)
-                Button("Remove Folder") { store.setFolder(nil) }.disabled(store.folderPath == nil)
             }
             HStack {
                 Text(L("Photo cache (index and thumbnails) in the online map cache folder: ") + u.text).font(.caption).foregroundStyle(.secondary)
@@ -634,4 +760,33 @@ struct PhotoStatusOverlay: View {
                 .padding(10).allowsHitTesting(false)
         }
     }
+}
+
+
+/// Reports scroll gestures (trackpad swipes, mouse wheel) over the view it sits behind. The events are caught with a monitor, because the
+/// strip itself is not a scroll view.
+struct ScrollCatcher: NSViewRepresentable {
+    let handler: (CGFloat, CGFloat) -> Void
+    var onBegan: () -> Void = {}                // the fingers touch the trackpad again: a new swipe begins
+    final class Catcher: NSView {
+        var handler: (CGFloat, CGFloat) -> Void = { _, _ in }
+        var onBegan: () -> Void = {}
+        private var monitor: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }          // never in the way of clicks
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let m = monitor { NSEvent.removeMonitor(m); monitor = nil }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { [weak self] e in
+                guard let self, let w = self.window, e.window === w, self.convert(self.bounds, to: nil).contains(e.locationInWindow) else { return e }
+                let k: CGFloat = e.hasPreciseScrollingDeltas ? 1 : 8
+                if e.phase.contains(.began) || e.phase.contains(.mayBegin) { self.onBegan() }
+                self.handler(e.scrollingDeltaX * k, e.scrollingDeltaY * k)
+                return nil
+            }
+        }
+        deinit { if let m = monitor { NSEvent.removeMonitor(m) } }
+    }
+    func makeNSView(context: Context) -> Catcher { let c = Catcher(); c.handler = handler; c.onBegan = onBegan; return c }
+    func updateNSView(_ v: Catcher, context: Context) { v.handler = handler; v.onBegan = onBegan }
 }

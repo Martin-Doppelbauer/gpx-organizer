@@ -59,13 +59,15 @@ extension AppModel {
                     Task { await set(.working(Double(done) / Double(max(1, total)))) }
                 }, cancelled: { d.cancelled })
                 guard let heights else { await set(d.cancelled ? .skipped(L("Cancelled")) : .failed(L("The elevation service could not be reached"))); continue }
-                let values = heights.map { $0 ?? 0 }
+                // points without a height from the terrain model (e.g. just outside a downloaded region) get the height of their
+                // neighbours, never 0 m (that would put spikes down to sea level into the file)
+                guard let values = Self.filled(heights) else { await set(.failed(L("The elevation service could not be reached"))); continue }
                 let a = TrackPointText.climb(values)
                 let patched = TrackPointText.setHeights(values, of: pts, in: text)
                 guard WptText.wellFormed(patched) else { await set(.failed(L("The result would not be valid XML; the file was left unchanged"))); continue }
                 let ok: Bool = await MainActor.run { self?.trashCopyOfOriginal(url) ?? false }
                 guard ok else { await set(.failed(L("The original could not be moved to the Trash; the file was left unchanged"))); continue }
-                do { try patched.write(to: url, atomically: true, encoding: .utf8) } catch { await set(.failed(error.localizedDescription)); continue }
+                do { try patched.writeKeepingMetadata(to: url) } catch { await set(.failed(error.localizedDescription)); continue }
                 changed = true
                 await set(.done, before: (b.up, b.down), after: (a.up, a.down))
             }
@@ -81,6 +83,25 @@ extension AppModel {
     }
 }
 
+extension AppModel {
+    /// Heights with the gaps filled in from the nearest known heights (in between: interpolated along the index). nil when none is known.
+    nonisolated static func filled(_ h: [Double?]) -> [Double]? {
+        let known = h.indices.filter { h[$0] != nil }
+        guard let first = known.first, let last = known.last else { return nil }
+        var out = [Double](repeating: 0, count: h.count)
+        var k = 0
+        for i in h.indices {
+            if let v = h[i] { out[i] = v; continue }
+            if i < first { out[i] = h[first]!; continue }
+            if i > last { out[i] = h[last]!; continue }
+            while k + 1 < known.count, known[k + 1] < i { k += 1 }
+            let a = known[k], b = known[k + 1]
+            out[i] = h[a]! + (h[b]! - h[a]!) * Double(i - a) / Double(b - a)
+        }
+        return out
+    }
+}
+
 struct ElevationFixSheet: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var d: ElevationFixDraft
@@ -89,7 +110,7 @@ struct ElevationFixSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Replace Elevation Data").font(.headline)
-            Text("The heights of the track points are replaced by values from a terrain model (about 90 m resolution) and ascent and descent are calculated again. The coordinates of the track points are sent to open-meteo.com. Before a file is changed, its original goes to the Trash.")
+            Text("The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com. Before a file is changed, its original goes to the Trash.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List(d.items) { it in
                 VStack(alignment: .leading, spacing: 2) {

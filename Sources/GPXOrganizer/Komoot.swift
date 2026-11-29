@@ -126,7 +126,7 @@ final class KomootClient {
             }
             page += 1
             let total = ((j["page"] as? [String: Any])?["totalPages"] as? Int) ?? 0
-            if page >= total || items.isEmpty { break }
+            if page >= total || items.isEmpty || page >= 500 { break }
         }
         return all
     }
@@ -155,17 +155,21 @@ final class KomootClient {
 struct LocalGPXIndex {
     var times: [TimeInterval] = []     // start times found in the files, sorted
     var ids: Set<String> = []          // Komoot tour numbers found in the files
+    var fits: [(start: TimeInterval, length: Double)] = []      // FIT recordings: start and length
+    var gpxCount = 0, fitCount = 0
 
     func has(_ t: KomootTour) -> Bool {
         if ids.contains(t.id) { return true }
         guard let d = t.date?.timeIntervalSince1970 else { return false }
+        // a FIT recording of about the same length that starts around the same time (the date Komoot gives may be a little off)
+        if t.distance > 300, fits.contains(where: { abs($0.start - d) <= 12 * 3600 && abs($0.length - t.distance) <= t.distance * 0.04 + 150 }) { return true }
         var lo = 0, hi = times.count
         while lo < hi { let m = (lo + hi) / 2; if times[m] < d { lo = m + 1 } else { hi = m } }
         for i in [lo - 1, lo] where i >= 0 && i < times.count && abs(times[i] - d) <= 600 { return true }
         return false
     }
 
-    /// Reads the head of every GPX file below `root`: the first time stamps and Komoot tour references.
+    /// Reads the head of every GPX file below `root` (and the start of every FIT file): the first time stamps and Komoot tour references.
     static func scan(_ root: URL) -> LocalGPXIndex {
         var idx = LocalGPXIndex()
         let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -173,8 +177,15 @@ struct LocalGPXIndex {
         let timeRe = try! NSRegularExpression(pattern: "<time>([^<]+)</time>")
         let idRe = try! NSRegularExpression(pattern: "(?:komoot-tour:|komoot\\.[a-z]+/tour/)(\\d+)")
         guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return idx }
-        for case let u as URL in en where u.pathExtension.lowercased() == "gpx" {
-            guard let h = try? FileHandle(forReadingFrom: u) else { continue }
+        for case let u as URL in en {
+            let ext = u.pathExtension.lowercased()
+            // a recording that is on disk as a FIT file (from the watch or an earlier import) counts as present too
+            if ext == "fit" {
+                if let s = ForeignTracks.fitSummary(u) { idx.times.append(s.start); idx.fits.append(s); idx.fitCount += 1 }
+                continue
+            }
+            guard ext == "gpx", let h = try? FileHandle(forReadingFrom: u) else { continue }
+            idx.gpxCount += 1
             let data = (try? h.read(upToCount: 160_000)) ?? Data()
             try? h.close()
             let s = String(decoding: data, as: UTF8.self)
@@ -203,9 +214,21 @@ final class KomootSession: ObservableObject {
     @Published var error: String?
     let client = KomootClient()
 
-    init() {
-        switch KomootKeychain.load() {
-        case .found(let m, let p): email = m; password = p; hasSavedLogin = true; stored = (m, p)
+    private static var asked: KomootKeychain.Loaded?
+    private var started = false
+
+    /// Reads the saved login, in the background and only once per program run (later windows reuse the answer).
+    func loadSavedLogin() async {
+        guard !started else { return }
+        started = true
+        let result: KomootKeychain.Loaded
+        if let known = Self.asked { result = known }
+        else {
+            result = await Task.detached(priority: .userInitiated) { KomootKeychain.load() }.value
+            Self.asked = result
+        }
+        switch result {
+        case .found(let m, let p): if email.isEmpty { email = m }; if password.isEmpty { password = p }; hasSavedLogin = true; stored = (m, p)
         case .blocked: hasSavedLogin = true; blockedEntry = true
         case .none: break
         }
@@ -225,7 +248,10 @@ final class KomootSession: ObservableObject {
             if remember {
                 let mail = email.trimmingCharacters(in: .whitespaces)
                 if stored?.email != mail || stored?.password != password {
-                    if KomootKeychain.save(email: mail, password: password) { stored = (mail, password) } else { blockedEntry = true }
+                    let pw = password
+                    // off the main thread: macOS may put a question on top, and the window must not freeze meanwhile
+                    let ok = await Task.detached { KomootKeychain.save(email: mail, password: pw) }.value
+                    if ok { stored = (mail, pw) } else { blockedEntry = true }
                 }
                 hasSavedLogin = true
             }
@@ -239,7 +265,7 @@ final class KomootSession: ObservableObject {
     }
 
     func forgetLogin() {
-        hasSavedLogin = false; stored = nil; password = ""; blockedEntry = false; phase = .signedOut
+        hasSavedLogin = false; stored = nil; password = ""; blockedEntry = false; phase = .signedOut; Self.asked = KomootKeychain.Loaded.none
         Task.detached { KomootKeychain.delete() }          // off the main thread: macOS may show a dialog
     }
 }
@@ -287,6 +313,7 @@ struct KomootImportSheet: View {
         @Published var year = 0          // 0 = all years
         @Published var status = ""
         @Published var busy = false
+        @Published var loading = false       // the tour list is being fetched and compared with the disk
     }
 
     /// Fixed destination: the folder "Komoot" directly in the root folder (created when needed).
@@ -306,7 +333,13 @@ struct KomootImportSheet: View {
         }
         .padding(18)
         .frame(width: 720, height: session.phase.isReady ? 560 : 330)
-        .task { if session.hasSavedLogin && !session.password.isEmpty { await start() } }
+        .task {
+            // the keychain is asked while a spinner shows (macOS may put its own question on top); the form only appears when no login is saved
+            guard case .signedOut = session.phase else { return }
+            session.phase = .working(L("Reading the saved login from the keychain …"))
+            await session.loadSavedLogin()
+            if session.hasSavedLogin && !session.password.isEmpty { await start() } else { session.phase = .signedOut }
+        }
     }
 
     private func yearOf(_ t: KomootTour) -> Int? { t.date.map { Calendar.current.component(.year, from: $0) } }
@@ -325,6 +358,10 @@ struct KomootImportSheet: View {
             Spacer()
             Toggle("Only missing", isOn: $state.onlyMissing).toggleStyle(.checkbox)
         }
+        if state.loading {
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(state.status.isEmpty ? L("Loading tours …") : state.status).foregroundStyle(.secondary) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
         Text(L("%@ tours on Komoot, %@ not found on disk", "\(inYear.count)", "\(inYear.filter { !state.onDisk.contains($0.id) }.count)"))
             .font(.callout).foregroundStyle(.secondary)
         List {
@@ -349,6 +386,7 @@ struct KomootImportSheet: View {
             }
         }
         .border(Color.secondary.opacity(0.3))
+        }
         HStack {
             Button(state.year == 0 ? L("Select Missing") : L("Select Missing from ") + String(state.year)) { state.chosen = Set(inYear.filter { !state.onDisk.contains($0.id) }.map(\.id)) }
             Button(state.year == 0 ? L("Select All") : L("Select All from ") + String(state.year)) { state.chosen = Set(inYear.map(\.id)) }
@@ -358,6 +396,7 @@ struct KomootImportSheet: View {
         }
         if !state.status.isEmpty { Text(state.status).font(.caption).foregroundStyle(.secondary) }
         HStack {
+            Button("Remove Saved Login") { session.forgetLogin() }.controlSize(.small)
             Spacer()
             Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
             Button((chosenShown.count == 1 ? L("Download 1 Tour") : L("Download %@ Tours", "\(chosenShown.count)"))) { Task { await download() } }
@@ -368,6 +407,8 @@ struct KomootImportSheet: View {
     private func start() async {
         guard await session.signIn() else { return }
         state.status = L("Reading the tour list and comparing it with the files on disk …")
+        state.loading = true
+        defer { state.loading = false }
         let root = model.rootURL
         async let local = Task.detached(priority: .userInitiated) { LocalGPXIndex.scan(root) }.value
         do {
@@ -376,7 +417,7 @@ struct KomootImportSheet: View {
             state.tours = tours
             state.onDisk = Set(tours.filter { idx.has($0) }.map(\.id))
             state.chosen = Set(tours.filter { !state.onDisk.contains($0.id) }.map(\.id))
-            state.status = ""
+            state.status = L("Compared with %@ GPX and %@ FIT files on disk.", "\(idx.gpxCount)", "\(idx.fitCount)")
         } catch {
             session.error = error.localizedDescription
             session.phase = .signedOut
@@ -465,6 +506,13 @@ struct KomootExportSheet: View {
             }
         }
         .padding(18).frame(width: 480)
+        .task {
+            if case .signedOut = session.phase, !session.hasSavedLogin {
+                session.phase = .working(L("Reading the saved login from the keychain …"))
+                await session.loadSavedLogin()
+                session.phase = .signedOut
+            }
+        }
     }
 
     private func upload(_ u: URL, signIn: Bool) async {

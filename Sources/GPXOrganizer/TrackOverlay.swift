@@ -39,7 +39,7 @@ enum TrackOverlay {
             }
             let st = styles[f.id]
             let col = st?.cgColor ?? f.color
-            ctx.setStrokeColor(col.copy(alpha: 0.78) ?? col); ctx.setLineWidth(CGFloat(st?.width ?? 2.2))
+            ctx.setStrokeColor(col.copy(alpha: 0.78) ?? col); ctx.setLineWidth(CGFloat(st?.width ?? 3.2) * TrackWidth.factor)
             ctx.addPath(p); ctx.strokePath()
             if f.waypoints.contains(where: { $0.iconID != nil }) { drawWaypointMarkers(ctx, f, v, scale: 1) }
         }
@@ -82,6 +82,17 @@ enum MarkerSize {
     static var index: Int {
         get { let v = UserDefaults.standard.object(forKey: "markerSize") as? Int ?? 1; return max(0, min(factors.count - 1, v)) }
         set { UserDefaults.standard.set(newValue, forKey: "markerSize") }
+    }
+    static var factor: CGFloat { factors[index] }
+}
+
+/// Width of the tracks on the map: narrow / medium (the default, the original width) / wide (half as wide again). Set in Settings.
+enum TrackWidth {
+    static let factors: [CGFloat] = [0.7, 1.0, 1.5]
+    static let titles = [L("Narrow"), L("Medium"), L("Wide")]
+    static var index: Int {
+        get { let v = UserDefaults.standard.object(forKey: "trackWidth") as? Int ?? 1; return max(0, min(factors.count - 1, v)) }
+        set { UserDefaults.standard.set(newValue, forKey: "trackWidth") }
     }
     static var factor: CGFloat { factors[index] }
 }

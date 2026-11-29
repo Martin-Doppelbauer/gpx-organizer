@@ -74,7 +74,7 @@ struct TrackToolsMenu: View {
                 Button("Strong") { edit.smooth(window: 15); model.updateProfileIfEditing() }
             }
         } label: { ToolIcon(systemImage: "scissors") }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .modifier(ToolMenuLook())
             .onHover { ToolHint.shared.text = $0 ? L("Track tools: crop, split, smooth (select points on the map or in the elevation profile first)") : nil }
     }
 }

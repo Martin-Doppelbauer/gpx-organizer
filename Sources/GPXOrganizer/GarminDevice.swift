@@ -86,7 +86,9 @@ struct GarminVolume: Identifiable, Hashable {
         return "Drives the Mac shows: " + (vols.isEmpty ? "none" : vols.joined(separator: ", ")) + " – none of them has a Garmin folder.\nUSB: no Garmin device (vendor 091E) reported by macOS."
     }
 
-    func eject() { try? NSWorkspace.shared.unmountAndEjectDevice(at: url) }
+    /// Unmounts the drive; false when the system could not (a program still uses it).
+    @discardableResult
+    func eject() -> Bool { (try? NSWorkspace.shared.unmountAndEjectDevice(at: url)) != nil }
 }
 
 // MARK: Send to the device
@@ -103,7 +105,7 @@ final class SendJob: ObservableObject {
     @Published var failed = false
     @Published var asRoute = false
     @Published var eject = true
-    private let queue = DispatchQueue(label: "garmin.send", qos: .userInitiated)
+    private let queue = MTPClient.usbQueue
 
     var volume: GarminVolume? { volumes.first { $0.id == volumeID } }
     var hasTarget: Bool { volume != nil || mtpPresent }
@@ -148,21 +150,35 @@ final class SendJob: ObservableObject {
         }
         guard !files.isEmpty else { busy = false; failed = true; status = L("None of the files contains a track or route."); return }
         if let v = volume {
-            guard let dir = v.newFilesFolder else { busy = false; failed = true; status = L("The folder Garmin/NewFiles could not be found or created on the device."); return }
-            var done = 0
-            for (name, data) in files {
-                status = L("Copying %@ of %@: %@", "\(done + 1)", "\(files.count)", "\(name)")
-                do {
-                    try data.write(to: dir.appendingPathComponent(name), options: .atomic); done += 1
-                    try? FileManager.default.removeItem(at: dir.appendingPathComponent("._" + name))        // macOS leaves such a helper file on FAT drives; the device does not need it
-                }
-                catch { busy = false; failed = true; status = L("“%@” could not be written: %@", "\(name)", "\(error.localizedDescription)"); return }
+            let total = files.count, skippedList = skipped, doEject = eject
+            // the drive can be slow: writing happens off the main thread, so the window stays usable
+            queue.async { [weak self] in
+                var result = "", bad = false
+                if let dir = v.newFilesFolder {
+                    let fm = FileManager.default
+                    var done = 0
+                    for (i, f) in files.enumerated() {
+                        DispatchQueue.main.async { self?.status = L("Copying %@ of %@: %@", "\(i + 1)", "\(total)", "\(f.0)") }
+                        // a file of the same name already on the device (not yet taken over) is never overwritten
+                        var name = f.0, n = 2
+                        let base = (f.0 as NSString).deletingPathExtension, ext = (f.0 as NSString).pathExtension
+                        while fm.fileExists(atPath: dir.appendingPathComponent(name).path) { name = "\(base) \(n).\(ext)"; n += 1 }
+                        do {
+                            try f.1.write(to: dir.appendingPathComponent(name), options: .atomic); done += 1
+                            try? fm.removeItem(at: dir.appendingPathComponent("._" + name))        // macOS leaves such a helper file on FAT drives; the device does not need it
+                        } catch { bad = true; result = L("“%@” could not be written: %@", "\(name)", "\(error.localizedDescription)"); break }
+                    }
+                    if !bad {
+                        result = (done == 1 ? L("1 file copied to %@/Garmin/%@.", "\(v.url.lastPathComponent)", "\(dir.lastPathComponent)") : L("%@ files copied to %@/Garmin/%@.", "\(done)", "\(v.url.lastPathComponent)", "\(dir.lastPathComponent)"))
+                        if !skippedList.isEmpty { result += " Skipped (no track): \(skippedList.joined(separator: ", "))." }
+                        if doEject {
+                            if v.eject() { result += L(" The device was ejected: unplug it now; it takes over the new courses when it starts.") }
+                            else { result += L(" The device could not be ejected (a program is still using it): eject it in the Finder before unplugging it.") }
+                        } else { result += L(" Eject the device before unplugging it; it takes over the new courses then.") }
+                    }
+                } else { bad = true; result = L("The folder Garmin/NewFiles could not be found or created on the device.") }
+                DispatchQueue.main.async { self?.status = result; self?.busy = false; self?.failed = bad; self?.finished = !bad }
             }
-            var msg = (done == 1 ? L("1 file copied to %@/Garmin/%@.", "\(v.url.lastPathComponent)", "\(dir.lastPathComponent)") : L("%@ files copied to %@/Garmin/%@.", "\(done)", "\(v.url.lastPathComponent)", "\(dir.lastPathComponent)"))
-            if !skipped.isEmpty { msg += " Skipped (no track): \(skipped.joined(separator: ", "))." }
-            if eject { v.eject(); msg += L(" The device was ejected: unplug it now; it takes over the new courses when it starts.") }
-            else { msg += L(" Eject the device before unplugging it; it takes over the new courses then.") }
-            status = msg; busy = false; finished = true
             return
         }
         // MTP device
@@ -175,9 +191,14 @@ final class SendJob: ObservableObject {
                 defer { c.close() }
                 try c.openSession()
                 guard let (sid, folder) = try c.findNewFilesFolder() else { throw MTPError.failed(L("The folder GARMIN/NewFiles was not found on the device.")) }
+                var taken = Set(try c.children(storage: sid, parent: folder).map { $0.name.lowercased() })      // never a second file of the same name
                 for (i, f) in files.enumerated() {
-                    DispatchQueue.main.async { self?.status = L("Sending %@ of %@: %@", "\(i + 1)", "\(total)", "\(f.0)") }
-                    try c.upload(name: f.0, data: f.1, storage: sid, parent: folder)
+                    var name = f.0, n = 2
+                    let base = (f.0 as NSString).deletingPathExtension, ext = (f.0 as NSString).pathExtension
+                    while taken.contains(name.lowercased()) { name = "\(base) \(n).\(ext)"; n += 1 }
+                    taken.insert(name.lowercased())
+                    DispatchQueue.main.async { self?.status = L("Sending %@ of %@: %@", "\(i + 1)", "\(total)", "\(name)") }
+                    try c.upload(name: name, data: f.1, storage: sid, parent: folder)
                 }
                 result = (total == 1 ? L("1 file sent to GARMIN/NewFiles.") : L("%@ files sent to GARMIN/NewFiles.", "\(total)"))
                 if !skippedList.isEmpty { result += " Skipped (no track): \(skippedList.joined(separator: ", "))." }

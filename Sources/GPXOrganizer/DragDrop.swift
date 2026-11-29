@@ -79,6 +79,13 @@ extension AppModel {
         reloadTree()
     }
 
+    /// True when both URLs name the same file or folder on disk (also with a different spelling of upper/lower case).
+    static func sameItem(_ a: URL, _ b: URL) -> Bool {
+        guard let x = (try? a.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier,
+              let y = (try? b.resourceValues(forKeys: [.fileResourceIdentifierKey]))?.fileResourceIdentifier else { return false }
+        return x.isEqual(y)
+    }
+
     private func uniqueName(_ name: String, in folder: URL) -> URL {
         let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
         var n = 2
@@ -125,6 +132,9 @@ extension AppModel {
                 a.informativeText = L("Finish editing first (Esc), then you can move the file."); a.runModal(); continue
             }
             var dst = folder.appendingPathComponent(src.lastPathComponent)
+            // the file (or folder) is already exactly there, e.g. dragged from the Finder onto its own folder: "Replace" would move
+            // the item itself to the Trash, so nothing is done
+            if Self.sameItem(src, dst) { continue }
             if fm.fileExists(atPath: dst.path) {
                 var choice = decision
                 if choice == nil {
@@ -139,6 +149,13 @@ extension AppModel {
                 switch choice {
                 case .alertFirstButtonReturn: dst = uniqueName(src.lastPathComponent, in: folder)
                 case .alertSecondButtonReturn:
+                    // a file that is open for editing is not replaced (saving the edit would overwrite the new file again)
+                    let d = dst.standardizedFileURL.path
+                    let open = [edit?.url, wptEdit?.url].compactMap { $0?.standardizedFileURL.path }
+                    if open.contains(where: { $0 == d || $0.hasPrefix(d + "/") }) {
+                        let a = NSAlert(); a.messageText = L("“%@” is currently being edited.", "\(dst.lastPathComponent)")
+                        a.informativeText = L("Finish editing first (Esc), then you can replace the file."); a.runModal(); continue
+                    }
                     do { try fm.trashItem(at: dst, resultingItemURL: nil) } catch { skipped += 1; continue }
                 default: continue
                 }

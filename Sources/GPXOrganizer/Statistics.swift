@@ -318,12 +318,14 @@ enum DuplicateFinder {
         for i in list.indices {
             let a = list[i]
             var j = i + 1
-            while j < list.count, list[j].distance <= a.distance * 1.5 + 200 {
+            // about equally long and ending at the same place as well: two different routes that only share their first part
+            // (e.g. planned routes from home without times) must not be offered as duplicates
+            while j < list.count, list[j].distance <= a.distance * 1.2 + 200 {
                 let b = list[j]
                 j += 1
                 if sameFormatOnly && ext(a) != ext(b) { continue }
                 if a.hasTime && b.hasTime { if abs(a.date - b.date) > 300 { continue } }
-                if !close(a.sx, a.sy, b.sx, b.sy, meters: 50) { continue }
+                if !close(a.sx, a.sy, b.sx, b.sy, meters: 50) || !close(a.ex, a.ey, b.ex, b.ey, meters: 300) { continue }
                 pairs.append((i, j - 1))
             }
         }
@@ -367,7 +369,7 @@ struct DuplicatesView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Tracks whose first 100 points are the same (and that start at the same time, if they have time stamps). The suggested one to keep (★) has the most points. Click a track name to show it in the main window. Nothing is changed unless you move files to the Trash.")
+            Text("Tracks whose first 100 points are the same, that end at the same place and are about equally long (and that start at the same time, if they have time stamps). The suggested one to keep (★) has the most points. Click a track name to show it in the main window. Nothing is changed unless you move files to the Trash.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle("Tracks in different file formats (GPX, FIT) are not duplicates", isOn: $sameFormatOnly)
                 .onChange(of: sameFormatOnly) { _ in compute() }

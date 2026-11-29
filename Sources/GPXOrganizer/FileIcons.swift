@@ -14,6 +14,9 @@ extension AppModel {
             fileIcons[id] = name
             cache[id]?.iconOverride = name
             cache[id]?.embeddedIcon = name
+            // a file with one marker: file icon and marker icon are the same thing, the marker takes the new icon as well
+            if let f = cache[id], f.isWaypointFile, f.waypoints.count == 1, f.waypoints[0].iconID != nil, name != nil,
+               dropMarkerIcon(url) { cache[id]?.waypoints[0].iconID = nil }
         }
         refreshWaypointKinds()
         applySort()                                   // the file moves to its new place in the list …
@@ -43,7 +46,20 @@ extension AppModel {
         let fm = FileManager.default
         let old = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
         guard trashCopyOfOriginal(url) else { return false }
-        do { try patched.write(to: url, atomically: true, encoding: .utf8) } catch { return false }
+        do { try patched.writeKeepingMetadata(to: url) } catch { return false }
+        if let old { try? fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }
+        return true
+    }
+
+    /// Removes the own icon of the markers in a GPX file (they then show the icon of the file). Keeps the modification date.
+    private func dropMarkerIcon(_ url: URL) -> Bool {
+        guard let text = try? String(contentsOf: url, encoding: .utf8),
+              let re = try? NSRegularExpression(pattern: "<gpxorg:micon>[^<]*</gpxorg:micon>") else { return false }
+        let out = re.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        if out == text { return true }
+        let fm = FileManager.default
+        let old = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        do { try out.writeKeepingMetadata(to: url) } catch { return false }
         if let old { try? fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path) }
         return true
     }
@@ -55,7 +71,7 @@ extension AppModel {
         fileRevision += 1
     }
 
-    func showIconPicker(for ids: [String]) { iconPickerIDs = ids; iconPickerOpen = true }
+    func showIconPicker(for ids: [String]) { iconPickerIDs = ids; iconPickerHome = false; iconPickerOpen = true }
 
     /// What the file list shows for a file: symbol, tint, and whether it sits in a colored disc (waypoint files).
     func rowIcon(_ id: String) -> (name: String, color: Color, disc: Bool) {
@@ -108,11 +124,33 @@ enum IconCatalog {
     struct Entry { let id: String; let symbol: String; let label: String; let color: Color }
     static let groups: [(String, [Entry])] = [
         (L("Geography"), [
-            e("mountains", "mountain.2.fill", L("Mountains"), .brown), e("city", "building.2.fill", L("City"), .orange),
-            e("river", "water.waves", L("River"), .blue), e("spring", "drop.fill", L("Spring"), .cyan),
-            e("well", "drop.circle.fill", L("Well / water point"), .teal), e("village", "building", L("Village"), .yellow),
-            e("lake", "humidity.fill", L("Lake"), .blue), e("hills", "mountain.2", L("Hills"), .brown),
-            e("pass", "custom.mountain-pass", L("Mountain pass"), .brown)]),
+            e("mountains", "mountain.2.fill", L("Mountains"), .brown), e("hills", "mountain.2", L("Hills"), .brown),
+            e("pass", "custom.mountain-pass", L("Mountain pass"), .brown),
+            e("river", "water.waves", L("River"), .blue), e("waterfall", "custom.waterfall", L("Waterfall"), .blue),
+            e("spring", "drop.fill", L("Spring"), .cyan), e("well", "drop.circle.fill", L("Well / water point"), .teal),
+            e("lake", "humidity.fill", L("Lake"), .blue)]),
+        (L("Nature"), [
+            e("tree", "tree.fill", L("Tree / forest"), .green), e("nature", "leaf.fill", L("Nature"), .green), e("snow", "snowflake", L("Snow / winter"), .cyan),
+            e("sun", "sun.max.fill", L("Sun"), .yellow), e("rain", "cloud.rain.fill", L("Rain"), .gray), e("fire", "flame.fill", L("Fire place"), .orange),
+            e("viewpoint", "binoculars.fill", L("Viewpoint / scenic area"), .brown), e("photo", "camera.fill", L("Photo spot"), .gray),
+            e("lightning", "bolt.fill", L("Lightning / power"), .yellow)]),
+        (L("Places"), [
+            e("waypoint", "mappin", L("Waypoint"), .red), e("pin", "pin.fill", L("Pin"), .pink), e("flag", "flag.fill", L("Flag"), .red),
+            e("favorite", "star.fill", L("Favourite"), .yellow), e("heart", "heart.fill", L("Heart"), .red), e("home", "house.fill", L("Home"), .brown),
+            e("city", "building.2.fill", L("City"), .orange), e("town", "building.2", L("Town"), .orange), e("village", "building", L("Village"), .yellow), e("official-building", "building.columns.fill", L("Bank / museum / official building"), .brown),
+            e("camp", "tent.fill", L("Campground"), .green), e("lodging", "bed.double.fill", L("Lodging"), .purple),
+            e("mountain-hut", "custom.mountain-hut", L("Mountain hut"), .brown),
+            e("castle", "custom.castle", L("Castle"), .brown), e("palace", "custom.palace", L("Palace"), Color(white: 0.72)),
+            e("church", "custom.church", L("Church"), .indigo), e("cathedral", "custom.cathedral", L("Cathedral"), .indigo), e("monastery", "custom.monastery", L("Monastery"), .indigo),
+            e("summit-cross", "custom.summit-cross", L("Summit cross"), .indigo),
+            e("radio-tower", "antenna.radiowaves.left.and.right", L("Navigation aid / radio signal"), .gray),
+            e("transmitter-tower", "custom.transmitter-tower", L("Transmitter tower"), .gray),
+            e("lookout-tower", "custom.lookout-tower", L("Lookout tower"), .brown), e("parking", "parkingsign", L("Parking"), .blue),
+            e("fuel", "fuelpump.fill", L("Fuel station"), .orange), e("cash", "banknote", L("Cash point"), .green), e("restaurant", "fork.knife", L("Restaurant"), .orange),
+            e("cafe", "cup.and.saucer.fill", L("Café"), .brown), e("shop", "cart.fill", L("Shop"), .pink), e("first-aid", "cross.case.fill", L("First aid / pharmacy"), .red),
+            e("phone", "phone.fill", L("Telephone"), .green),
+            e("coal-plant", "custom.coal-plant", L("Coal power plant"), .gray), e("wind-turbine", "custom.wind-turbine", L("Wind turbine"), .teal),
+            e("solar-plant", "custom.solar-plant", L("Solar (PV) plant"), .blue), e("nuclear-plant", "custom.nuclear-plant", L("Nuclear power plant"), .yellow)]),
         (L("Tracks"), [
             e("planned-route", "pencil.and.ruler.fill", L("Planned route (no recorded times)"), .gray),
             e("track", "point.topleft.down.to.point.bottomright.curvepath", L("Track (kind unknown)"), .teal),
@@ -122,32 +160,12 @@ enum IconCatalog {
             e("train", "tram.fill", L("Train / tram"), .red), e("flight", "airplane", L("Flight"), .cyan), e("sailing", "sailboat.fill", L("Sailing / boat trip"), .blue),
             e("ferry", "ferry.fill", L("Ferry"), .cyan), e("skiing", "figure.skiing.downhill", L("Skiing"), .blue), e("climbing", "figure.climbing", L("Climbing"), .brown),
             e("finish", "flag.checkered", L("Race / finish"), .primary)]),
-        (L("Places"), [
-            e("waypoint", "mappin", L("Waypoint"), .red), e("pin", "pin.fill", L("Pin"), .pink), e("flag", "flag.fill", L("Flag"), .red),
-            e("favorite", "star.fill", L("Favourite"), .yellow), e("heart", "heart.fill", L("Heart"), .red), e("home", "house.fill", L("Home"), .brown),
-            e("town", "building.2", L("Town"), .orange), e("official-building", "building.columns.fill", L("Bank / museum / official building"), .brown),
-            e("camp", "tent.fill", L("Campground"), .green), e("lodging", "bed.double.fill", L("Lodging"), .purple),
-            e("mountain-hut", "custom.mountain-hut", L("Mountain hut"), .brown),
-            e("church", "custom.church", L("Church"), .indigo), e("cathedral", "custom.cathedral", L("Cathedral"), .indigo), e("monastery", "custom.monastery", L("Monastery"), .indigo),
-            e("summit-cross", "custom.summit-cross", L("Summit cross"), .indigo), e("parking", "parkingsign", L("Parking"), .blue),
-            e("fuel", "fuelpump.fill", L("Fuel station"), .orange), e("cash", "banknote", L("Cash point"), .green), e("restaurant", "fork.knife", L("Restaurant"), .orange),
-            e("cafe", "cup.and.saucer.fill", L("Café"), .brown), e("shop", "cart.fill", L("Shop"), .pink), e("first-aid", "cross.case.fill", L("First aid / pharmacy"), .red),
-            e("phone", "phone.fill", L("Telephone"), .green),
-            e("coal-plant", "custom.coal-plant", L("Coal power plant"), .gray), e("wind-turbine", "custom.wind-turbine", L("Wind turbine"), .teal),
-            e("solar-plant", "custom.solar-plant", L("Solar (PV) plant"), .blue), e("nuclear-plant", "custom.nuclear-plant", L("Nuclear power plant"), .yellow)]),
-        (L("Nature"), [
-            e("tree", "tree.fill", L("Tree / forest"), .green), e("nature", "leaf.fill", L("Nature"), .green), e("snow", "snowflake", L("Snow / winter"), .cyan),
-            e("sun", "sun.max.fill", L("Sun"), .yellow), e("rain", "cloud.rain.fill", L("Rain"), .gray), e("fire", "flame.fill", L("Fire place"), .orange),
-            e("viewpoint", "binoculars.fill", L("Viewpoint / scenic area"), .brown), e("photo", "camera.fill", L("Photo spot"), .gray),
-            e("waterfall", "custom.waterfall", L("Waterfall"), .blue), e("lightning", "bolt.fill", L("Lightning / power"), .yellow)]),
         (L("Marks"), [
             e("circle", "circle.fill", L("Circle"), .blue), e("triangle", "triangle.fill", L("Triangle"), .green), e("square", "square.fill", L("Square"), .red),
             e("diamond", "diamond.fill", L("Diamond"), .purple), e("hexagon", "hexagon.fill", L("Hexagon"), .orange),
             e("warning", "exclamationmark.triangle.fill", L("Warning"), .yellow), e("question", "questionmark.circle.fill", L("Question"), .blue),
             e("blocked", "xmark.circle.fill", L("Blocked"), .red), e("ok", "checkmark.circle.fill", L("Done / OK"), .green),
-            e("radio-tower", "antenna.radiowaves.left.and.right", L("Navigation aid / radio signal"), .gray),
-            e("transmitter-tower", "custom.transmitter-tower", L("Transmitter tower"), .gray),
-            e("lookout-tower", "custom.lookout-tower", L("Lookout tower"), .brown), e("location", "location.fill", L("Location"), .blue),
+            e("location", "location.fill", L("Location"), .blue),
             e("target", "scope", L("Target"), .red)])
     ]
     private static func e(_ id: String, _ sym: String, _ l: String, _ c: Color) -> Entry { Entry(id: id, symbol: sym, label: l, color: c) }
@@ -174,13 +192,15 @@ struct IconPickerSheet: View {
     private let cols = Array(repeating: GridItem(.fixed(46), spacing: 6), count: 8)
 
     private var title: String {
-        model.iconPickerIDs.count == 1
+        if model.iconPickerHome { return L("Icon for the home point") }
+        return model.iconPickerIDs.count == 1
             ? L("Icon for “%@”", "\(URL(fileURLWithPath: model.iconPickerIDs[0]).deletingPathExtension().lastPathComponent)")
             : L("Icon for all %@ selected files", "\(model.iconPickerIDs.count)")
     }
 
     /// The icon that all chosen files have at the moment (nil when they differ or none is set).
     private var currentID: String? {
+        if model.iconPickerHome { return IconCatalog.entry(HomePoint.info?.icon ?? HomePoint.defaultIcon)?.id }
         let names = model.iconPickerIDs.map { model.fileIcons[$0].flatMap { IconCatalog.entry($0)?.id } }
         guard let first = names.first, let id = first, names.allSatisfy({ $0 == id }) else { return nil }
         return id
@@ -197,7 +217,7 @@ struct IconPickerSheet: View {
                         LazyVGrid(columns: cols, alignment: .leading, spacing: 6) {
                             ForEach(group.1, id: \.id) { entry in
                                 Button {
-                                    model.setIcon(model.iconPickerIDs, entry.id); dismiss()
+                                    if model.iconPickerHome { HomePoint.setIcon(entry.id); model.viewRevision += 1 } else { model.setIcon(model.iconPickerIDs, entry.id) }; dismiss()
                                 } label: {
                                     IconImage(name: entry.symbol).font(.system(size: 20)).foregroundStyle(entry.color)
                                         .frame(width: 42, height: 42)
@@ -214,7 +234,7 @@ struct IconPickerSheet: View {
                         }
                     }
                 }
-                .padding(.trailing, 6)
+                .padding(.horizontal, 8).padding(.vertical, 4)        // room for the frame of the chosen icon
             }
             .onAppear { if let c = currentID { DispatchQueue.main.async { sv.scrollTo(c, anchor: .center) } } }
             }
@@ -232,13 +252,13 @@ struct IconPickerSheet: View {
             .padding(.horizontal, 8)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
             HStack {
-                Button("Automatic") { model.setIcon(model.iconPickerIDs, nil); dismiss() }
+                Button("Automatic") { if model.iconPickerHome { HomePoint.setIcon(HomePoint.defaultIcon); model.viewRevision += 1 } else { model.setIcon(model.iconPickerIDs, nil) }; dismiss() }
                     .help("Remove the chosen icon; the app picks one from the file's contents again")
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
         .padding(16)
-        .frame(width: 440, height: 520)
+        .frame(width: 490, height: 520)
     }
 }

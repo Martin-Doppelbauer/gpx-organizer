@@ -74,7 +74,7 @@ final class MapsFolderSettings: ObservableObject {
     @Published var path = AppSettings.mapsRoot.path
     func choose() {
         let p = NSOpenPanel()
-        p.message = L("Choose the folder for your maps (Garmin maps and the online map tile cache)")
+        p.message = L("Choose the folder for your maps (Garmin-compatible maps and the online map tile cache)")
         p.prompt = L("Use This Folder")
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.directoryURL = AppSettings.mapsRoot
@@ -129,7 +129,8 @@ final class TilesFolderSettings: ObservableObject {
         path = TileCache.shared.root.path
         isCustom = AppSettings.customTilesFolder != nil
         let fm = FileManager.default
-        let subs = ((try? fm.contentsOfDirectory(atPath: old.path)) ?? []).filter { !$0.hasPrefix(".") }
+        // only the map folders of the cache are moved, not whatever else the old folder holds
+        let subs = ((try? fm.contentsOfDirectory(atPath: old.path)) ?? []).filter { !$0.hasPrefix(".") && TileCache.isTileFolder(old.appendingPathComponent($0)) }
         if old.standardizedFileURL.path != new.standardizedFileURL.path, !subs.isEmpty {
             let a = NSAlert()
             a.messageText = L("Move the tiles already downloaded?")
@@ -151,6 +152,12 @@ final class TilesFolderSettings: ObservableObject {
 final class MarkerSettings: ObservableObject {
     @Published var index = MarkerSize.index {
         didSet { MarkerSize.index = index; NotificationCenter.default.post(name: .markerSizeChanged, object: nil) }
+    }
+}
+
+final class TrackWidthSettings: ObservableObject {
+    @Published var index = TrackWidth.index {
+        didSet { TrackWidth.index = index; NotificationCenter.default.post(name: .markerSizeChanged, object: nil) }
     }
 }
 
@@ -191,11 +198,13 @@ struct SettingsView: View {
     @StateObject private var cache = CacheSettings()
     @StateObject private var mapsFolder = MapsFolderSettings()
     @StateObject private var marker = MarkerSettings()
+    @StateObject private var trackWidth = TrackWidthSettings()
     @StateObject private var tilesFolder = TilesFolderSettings()
     @AppStorage("appearanceMode") private var appearanceMode = 0
     @StateObject private var langState = LanguageState()
     private var languageNote: Bool { get { langState.changed } nonmutating set { langState.changed = newValue } }
     @AppStorage("darkMaps") private var darkMaps = true
+    @AppStorage("hoverPlaceNames") private var hoverPlaceNames = true
 
     var body: some View {
         TabView {
@@ -243,15 +252,30 @@ struct SettingsView: View {
                 }
             } header: { Text("Track icons and colors by speed").font(.headline) }
             Section {
+                Toggle("Show the name of a place or street when the pointer rests on the map", isOn: $hoverPlaceNames)
+                Text("Names and road numbers come from the installed Garmin-compatible maps and the downloaded routing regions (and, where they know nothing, from the map picture) on this computer; nothing is sent anywhere.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } header: { Text("Place names").font(.headline) }
+            Section {
                 HStack {
-                    Text("Size")
+                    Text("Track size")
+                    Slider(value: Binding(get: { Double(trackWidth.index) }, set: { trackWidth.index = Int($0.rounded()) }),
+                           in: 0...Double(TrackWidth.factors.count - 1), step: 1)
+                    Text(TrackWidth.titles[trackWidth.index]).frame(width: 60, alignment: .trailing)
+                }
+                HStack {
+                    Text("Marker size")
                     Slider(value: Binding(get: { Double(marker.index) }, set: { marker.index = Int($0.rounded()) }),
                            in: 0...Double(MarkerSize.factors.count - 1), step: 1)
                     Text(MarkerSize.titles[marker.index]).frame(width: 60, alignment: .trailing)
                 }
-            } header: { Text("Marker size").font(.headline) }
+            } header: { Text("Appearance").font(.headline) }
+        }
+        .formStyle(.grouped)
+        .tabItem { Label("General", systemImage: "gearshape") }
+        Form {
             Section {
-                Text(L("Garmin maps (.gmap, .img) are found in this folder; the tiles of the online maps are cached in its \"%@\" sub-folder.", "\(AppSettings.onlineFolderName)"))
+                Text("Garmin-compatible maps (.gmap, .img) are found in this folder.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Text(mapsFolder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
@@ -263,10 +287,6 @@ struct SettingsView: View {
                     Button("Use Default Folder") { mapsFolder.set(AppSettings.defaultMapsFolder) }
                 }
             } header: { Text("Maps folder").font(.headline) }
-        }
-        .formStyle(.grouped)
-        .tabItem { Label("General", systemImage: "gearshape") }
-        Form {
             Section {
                 Text("Tiles of the online maps are kept on disk, so they load at once next time and also work offline. When the limit is reached, the oldest tiles are removed.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -300,7 +320,7 @@ struct SettingsView: View {
         .onAppear { cache.refreshUsage(); tilesFolder.onChange = { cache.refreshUsage() } }
         MapsSettingsView(store: .shared, heading: L("Online maps"),
                          intro: L("The online maps in the map menu. Drag to change the order, or select a map and use the buttons."),
-                         footer: L("The map is loaded from the server as small tiles, and kept on this Mac (Storage). Please respect the terms of use of each server; many free servers ask for an attribution, which is shown at the bottom of the map."),
+                         footer: L("The map is loaded from the server as small tiles, and kept on the local computer (Storage). Please respect the terms of use of each server; many free servers ask for an attribution, which is shown at the bottom of the map."),
                          suggestions: { MapCatalog.suggestions(for: $0) })
             .tabItem { Label("Maps", systemImage: "map") }
         MapsSettingsView(store: .imagery, heading: L("Aerial imagery"),
@@ -308,8 +328,10 @@ struct SettingsView: View {
                          footer: L("The images come from free servers. Their terms of use differ: some allow private use only, many ask for an attribution, which is shown at the bottom of the map."),
                          suggestions: { MapCatalog.imagerySuggestions(for: $0) })
             .tabItem { Label("Aerial", systemImage: "photo") }
+        RoutingSettingsView()
+            .tabItem { Label("Routing", systemImage: "arrow.triangle.turn.up.right.diamond") }
         }
-        .frame(width: 560, height: 620)
+        .frame(width: 600, height: 700)
     }
 
     private let speedWidth: CGFloat = 96, colorWidth: CGFloat = 112

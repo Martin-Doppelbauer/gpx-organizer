@@ -25,7 +25,7 @@ L’idée la plus importante : **vos dossiers sont la base de données.** Ce que
 - **Au milieu – la carte :** toutes les traces du dossier sélectionné y sont dessinées. La trace choisie est mise en évidence.
 - **Sous la carte – le graphique :** le profil altimétrique de la trace sélectionnée (et, si disponibles, la vitesse, la fréquence cardiaque, la puissance et la cadence).
 - **En haut – la barre d’outils :** des boutons pour l’appareil Garmin, le choix de la carte, les photos aériennes, les photos, le zoom, la mesure, les couleurs, le graphique, l’export, la modification et la planification d’itinéraire.
-  Si vous ne savez pas à quoi sert un bouton, laissez la souris dessus un instant : une bulle d’aide apparaît. *Présentation → Afficher les libellés de la barre d’outils* écrit un court mot sous chaque symbole.
+  Si vous ne savez pas à quoi sert un bouton, laissez la souris dessus un instant : une bulle d’aide apparaît. Un clic droit sur une partie vide de la barre d’outils puis *Icône et texte* écrit un court mot sous chaque symbole (comme dans le Finder). Si la fenêtre est trop étroite pour tous les symboles, les autres sont listés derrière le bouton **»**.
 
 ## Regarder vos traces
 
@@ -35,7 +35,7 @@ L’idée la plus importante : **vos dossiers sont la base de données.** Ce que
 - **Tout afficher :** <kbd>⌘</kbd><kbd>0</kbd> zoome sur toutes les traces affichées, <kbd>⌘</kbd><kbd>9</kbd> sur la trace sélectionnée.
 - **Plusieurs dossiers à la fois :** activez **Afficher les traces des sous-dossiers** (en bas à gauche) pour voir les traces de tous les dossiers situés sous le dossier actuel.
 - **Zoomer le graphique :** faites défiler la molette (ou pincez sur le trackpad) au-dessus du graphique pour agrandir une partie de la trace ; les échelles d’altitude et de fréquence cardiaque s’adaptent alors à cette partie, ce qui fait apparaître les détails. Deux doigts latéralement déplacent la partie agrandie, les boutons loupe sous le graphique zooment et dézooment, et *Réinitialiser le zoom* revient en arrière. Sans zoom personnel, le graphique montre la partie de la trace que montre la carte ; la bande bleu clair représente cette partie, et la faire glisser déplace la carte le long de la trace.
-- **Le graphique :** cliquez sur un point du graphique pour voir cet endroit sur la carte ; faites glisser pour marquer un tronçon. Le bouton **Contenu** en bas à droite du graphique choisit les courbes affichées (altitude, vitesse, fréquence cardiaque, puissance, cadence).
+- **Le graphique :** cliquez sur un point du graphique pour voir cet endroit sur la carte ; faites glisser pour marquer un tronçon. Le bouton **Courbes** en bas à droite du graphique choisit les courbes affichées (altitude, vitesse, fréquence cardiaque, puissance, cadence).
 - **Couleurs des traces :** une trace sans couleur propre est dessinée en bleu pour une sortie à vélo, en vert pour une randonnée, en violet pour le jogging, en rouge pour un trajet en voiture ou à moto et en gris pour tout le reste (le programme les distingue d’après la vitesse moyenne). Vous pouvez modifier ces couleurs et les limites de vitesse dans *Réglages → Général → Icônes et couleurs des traces selon la vitesse*. Une couleur que vous choisissez vous-même pour un fichier l’emporte toujours.
 - **Couleurs :** le bouton palette de la barre d’outils colore la trace selon la vitesse, la pente, la fréquence cardiaque, la puissance ou la cadence, pour voir d’un coup d’œil où vous étiez rapide ou où cela montait fort. De petites flèches indiquent le sens de la marche.
 - **Mesurer :** le bouton règle vous permet de cliquer sur des points de la carte et vous indique la distance.
@@ -52,7 +52,7 @@ L’idée la plus importante : **vos dossiers sont la base de données.** Ce que
 - **Supprimer :** clic droit → *Supprimer …*. Les fichiers et dossiers vont seulement dans la **corbeille**, vous pouvez donc toujours les récupérer.
 - **Fusionner des traces :** sélectionnez plusieurs fichiers, clic droit → *Fusionner … fichiers …*. Un nouveau fichier est créé ; les originaux restent.
 - **Trier :** le menu au-dessus de la liste des fichiers trie par nom, groupe d’icônes, type ou date. *Inverser l’ordre* retourne n’importe lequel de ces tris.
-- **Rechercher :** saisissez dans le champ de recherche au-dessus de la liste. Le programme cherche dans tous les dossiers : noms de fichiers, noms de dossiers, types de trace et noms contenus dans les fichiers. Videz le champ pour revenir.
+- **Rechercher :** saisissez dans le champ de recherche au-dessus de la liste. Le programme cherche dans le dossier affiché (et ses sous-dossiers si **Afficher les traces des sous-dossiers** est activé) : noms de fichiers, noms de dossiers, types de trace et noms contenus dans les fichiers. Videz le champ pour revenir.
 - **Icônes et couleurs :** chaque fichier a une icône (randonnée, sortie à vélo, voiture, montagnes …) et peut avoir sa propre couleur de trace et largeur de ligne. Clic droit sur un ou plusieurs fichiers → *Choisir une icône …*, *Couleur de l’icône*, *Couleur de la trace*, *Largeur de la trace*. Cela est enregistré dans le fichier lui-même : c’est donc toujours là si vous le copiez sur un autre ordinateur. *Réinitialiser le style* l’annule.
 - **Un filet de sécurité :** chaque fois que le programme s’apprête à modifier un fichier, il place d’abord l’original dans la corbeille.
 - **Recharger :** si un autre programme a modifié vos dossiers, <kbd>⌘</kbd><kbd>R</kbd> les relit (le programme le remarque généralement de lui-même).
@@ -60,7 +60,7 @@ L’idée la plus importante : **vos dossiers sont la base de données.** Ce que
 ## Cartes
 
 - **Choisir une carte :** le nom de la carte dans la barre d’outils est un menu. Quatre cartes en ligne sont incluses : OpenTopoMap et TopPlusOpen (bonnes pour la randonnée et le vélo), TopPlusOpen gray, et OpenStreetMap.
-- **Cartes au format Garmin :** les cartes au format Garmin (fichiers `.img` ou dossiers `.gmap`) fonctionnent sans Internet, et le programme peut même planifier des itinéraires avec elles. Il n’est pas nécessaire de les acheter : des cartes gratuites dans ce format peuvent être **téléchargées sur Internet** (par exemple les cartes Freizeitkarte ou OpenMTBMap de votre pays). Placez le fichier téléchargé dans votre **dossier des cartes** – le dossier indiqué dans *Réglages → Général → Dossier des cartes* (vous pouvez le changer là) – et il apparaît dans le menu des cartes. Ou utilisez le bouton **Cartes** → *Ajouter une carte …* et choisissez le fichier là où il se trouve.
+- **Cartes au format Garmin :** les cartes au format Garmin (fichiers `.img` ou dossiers `.gmap`) fonctionnent sans Internet, et le programme peut même planifier des itinéraires avec elles. Il n’est pas nécessaire de les acheter : des cartes gratuites dans ce format peuvent être **téléchargées sur Internet** (par exemple les cartes Freizeitkarte ou OpenMTBMap de votre pays). Placez le fichier téléchargé dans votre **dossier des cartes** – le dossier indiqué dans *Réglages → Stockage → Dossier des cartes* (vous pouvez le changer là) – et il apparaît dans le menu des cartes. Ou utilisez le bouton **Cartes** → *Ajouter une carte …* et choisissez le fichier là où il se trouve.
 - **Photos aériennes :** le bouton **Aérien** affiche des photos satellite. Un curseur règle leur transparence, pour que les routes et les noms restent visibles.
 - **Usage hors ligne :** le bouton **Cartes** → *Télécharger une zone pour l’usage hors ligne …* enregistre une petite région pour que vous puissiez la consulter sans Internet (par exemple en montagne).
 - **Mode sombre :** *Réglages → Général → Apparence* (ou <kbd>⌘</kbd><kbd>,</kbd>) bascule entre clair, sombre et « Comme le système ». En mode sombre, les cartes deviennent sombres elles aussi ; vous pouvez le désactiver.
@@ -82,12 +82,12 @@ Clic droit sur la carte → *Nouveau repère* (ou clic avec <kbd>⌘</kbd>). Don
 ## Planifier un itinéraire
 
 1. Cliquez sur le bouton **Itinéraire** (ou clic droit sur la carte → *Commencer l’itinéraire ici*).
-2. Choisissez votre moyen de déplacement : randonnée, jogging, VTT, vélo de voyage, vélo de route, voiture ou moto.
+2. Choisissez votre moyen de déplacement : randonnée, jogging, VTT, vélo de voyage, vélo de route, moto ou voiture.
 3. Cliquez sur la carte pour ajouter des points. Le programme trouve le chemin entre eux et affiche la distance et l’altitude.
 4. Faites glisser des points pour modifier l’itinéraire. Les points peuvent recevoir un nom.
 5. Enregistrez-le. Un long itinéraire peut être divisé en étapes journalières (*Étapes …*).
 
-Avec les cartes Garmin, l’itinéraire est calculé sur votre ordinateur ; avec les cartes en ligne, le programme interroge le service gratuit brouter.de (les points de votre itinéraire y sont envoyés).
+Avec les cartes Garmin, l’itinéraire est calculé sur votre ordinateur ; avec les cartes en ligne, le programme interroge le service gratuit brouter.de (les points de votre itinéraire y sont envoyés). Si vous avez téléchargé une région dans *Réglages → Itinéraires*, le programme calcule lui-même l’itinéraire sur votre ordinateur, sans Internet. Vous y réglez aussi, pour chaque type d’itinéraire, ce qu’il doit privilégier (rapide, court ou, pour la moto, sinueux), quels types de voies il doit favoriser ou éviter, et si les ferries et les routes à péage sont évités.
 
 ## Photos sur la carte
 

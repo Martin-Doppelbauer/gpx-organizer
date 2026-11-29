@@ -35,7 +35,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
  <key>CFBundleExecutable</key><string>GPXOrganizer</string>
  <key>CFBundlePackageType</key><string>APPL</string>
  <key>CFBundleShortVersionString</key><string>$VERSION</string>
- <key>CFBundleVersion</key><string>1</string>
+ <key>CFBundleVersion</key><string>$VERSION</string>
+ <key>NSHumanReadableCopyright</key><string>© 2026 Martin Doppelbauer</string>
+ <key>LSApplicationCategoryType</key><string>public.app-category.navigation</string>
  <key>LSMinimumSystemVersion</key><string>14.0</string>
  <key>NSHighResolutionCapable</key><true/>
  <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -44,7 +46,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
    <key>CFBundleTypeExtensions</key><array><string>gpx</string></array></dict></array>
 </dict></plist>
 PLIST
-codesign --force --deep --sign - "$APP"
+# A fixed signing identity (when the Developer ID certificate is in the keychain) keeps the keychain entries of the program readable
+# across builds; an ad-hoc signature changes with every build, and macOS then asks for the keychain password again each time.
+ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)}"
+codesign --force --deep --sign "${ID:--}" "$APP"
 # make Finder / Launch Services pick up the (new) icon instead of a cached generic one
 touch "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Info.plist" "$APP"
 LSR=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister

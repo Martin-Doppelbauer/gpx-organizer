@@ -254,6 +254,11 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
             guard let t = self?.table else { return }
             t.window?.makeFirstResponder(t); t.selectAll(nil)
         }.store(in: &bag)
+        // ESC: the marking of several files is taken away
+        model.menuEvents(.fileDeselectAll).sink { [weak self] _ in
+            guard let self, let t = self.table else { return }
+            self.syncing = true; t.deselectAll(nil); self.syncing = false
+        }.store(in: &bag)
         // a track picked on the map: only its row is marked
         model.menuEvents(.fileKeySelect).sink { [weak self] n in
             guard let self, let id = n.object as? String, let i = self.files.firstIndex(where: { $0.id == id }) else { return }
@@ -329,6 +334,7 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
     private func caption(_ n: FolderNode) -> String {
         var parts = [n.url.pathExtension.uppercased()]
         if let d = n.modified { parts.append(d.formatted(date: .numeric, time: .omitted)) }
+        if let m = model.trackDistance[n.id], m > 0 { parts.append(m >= 100_000 ? String(format: "%.0f km", m / 1000) : String(format: "%.1f km", m / 1000)) }
         if model.includeSubfolders, let dir = model.displayedFolder {
             let parent = n.url.deletingLastPathComponent().path
             if parent != dir { parts.append(parent.replacingOccurrences(of: dir + "/", with: "")) }
@@ -480,7 +486,7 @@ private final class FolderCell: NSTableCellView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         name.lineBreakMode = .byTruncatingTail
-        count.font = .systemFont(ofSize: 11); count.textColor = .secondaryLabelColor; count.alignment = .right
+        count.font = .systemFont(ofSize: 13); count.textColor = .secondaryLabelColor; count.alignment = .right
         icon.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 15, weight: .regular))
         icon.contentTintColor = .systemBlue
         for v in [icon, name, count] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
@@ -577,7 +583,9 @@ final class FolderOutlineController: NSObject, NSOutlineViewDataSource, NSOutlin
     weak var outline: FolderNSOutlineView?
     private var tree: FolderNode?
     private var revision = -1
-    private var open: Set<String> = []
+    private var open: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "openFolders") ?? []) {          // opened again at the next start
+        didSet { if open != oldValue { UserDefaults.standard.set(Array(open).sorted(), forKey: "openFolders") } }
+    }
     private var restoring = false
     private var syncing = false
     private var editingID: String?

@@ -12,13 +12,13 @@ auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen
 
 **Ordner und Dateien**
 - Ordnerbaum mit der Anzahl der Trackdateien je Ordner (in beliebiger Tiefe) und darunter eine sortierbare Dateiliste
-  (nach Name, Typ, Datum aufsteigend oder absteigend; Wegpunktdateien werden nach Farbe gruppiert).
+  (nach Name, Typ oder Datum, in beiden Richtungen; Wegpunktdateien werden nach Farbe gruppiert).
 - Auf Wunsch werden die Tracks aller Unterordner auf der Karte gezeigt („Tracks der Unterordner anzeigen“).
 - Ziehen und Ablegen zwischen Liste und Ordnern: Ziehen verschiebt, mit gehaltener Taste <kbd>⌥</kbd> wird kopiert (von außen hereingezogene Dateien werden immer kopiert).
 - Umbenennen, Ordner anlegen, Dateien in den Papierkorb legen, mehrere Dateien wählen (<kbd>⌘</kbd>/<kbd>⇧</kbd>-Klick) und zu einem Track zusammenfügen.
 - Pfeiltasten und Bild auf/ab gehen durch die Dateiliste.
 - Läuft die App im Hintergrund, wird der gezeigte Ordner beobachtet: Dateien, die andere Programme hinzufügen, entfernen oder umbenennen, erscheinen sofort in der Liste.
-- Suche über alle Ordner: Dateinamen, Ordnernamen, Tracktyp, Tracknamen sowie Wegpunktnamen und -symbole.
+- Suche im angezeigten Ordner (und in den Unterordnern, wenn sie angezeigt werden): Dateinamen, Ordnernamen, Tracktyp, Tracknamen sowie Wegpunktnamen und -symbole.
 - Liest GPX, Garmin-**FIT**-Aktivitätsdateien (mit Herzfrequenz, Trittfrequenz und Leistung, direkt von einer Garmin-Uhr oder per *Originaldatei exportieren* aus Garmin Connect) sowie TRC-, IKT-, PTM/AXE-, OVL- und TRAIL-Trackdateien. Tracks werden nach ihrer Art eingefärbt, sofern keine Farbe für sie gesetzt wurde: blau (Radfahrt), grün (Wanderung), lila (Joggen), rot (Auto oder Motorrad) oder grau (alles andere, geplante Tracks); die Farben und die Geschwindigkeitsgrenzen stellst du in Einstellungen → Allgemein → Track-Symbole und -Farben nach Geschwindigkeit ein. Farben werden überall gleich gewählt (Kontextmenüs *Symbolfarbe* / *Trackfarbe* und Einstellungen): die benannte Palette, hinter jedem Namen ein Strich in seiner Farbe, und zuletzt *Andere Farbe …* mit dem Farbfenster des Systems. Eine FIT-Datei wird nie verändert; wenn du sie bearbeitest, wird das Ergebnis als neue GPX-Datei gesichert. Export als GPX, KML oder CSV.
 
 **Karte**
@@ -32,8 +32,8 @@ auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen
   Gesperrte, herstellergeschützte Karten im NT/GMP-Format von Garmin werden nicht unterstützt.
 
 **Tracks und Wegpunkte**
-- Diagramm unter der Karte mit Bereichswahl (Ziehen), Punktwahl (Klick) und einer Anzeige aller gezeigten Kurven, während du darüberfährst; der Knopf *Inhalt* unten rechts wählt die Kurven:
-  Höhe, Geschwindigkeit (braucht Zeitstempel), Herzfrequenz, Leistung und Trittfrequenz (wenn die Datei sie enthält, z. B. Garmin-`TrackPointExtension` `hr` / `cad` oder ein `power`-Eintrag). Mehrere Kurven können gleichzeitig gezeigt werden; das Diagramm folgt der Karte (es zeigt den Teil des Tracks, den die Karte zeigt, in den mittleren 60 % seiner Breite; der schattierte Teil lässt sich ziehen, um die Karte am Track entlang zu bewegen) und lässt sich für sich mit dem Mausrad oder durch Zusammen- und Auseinanderziehen zoomen, mit zwei Fingern seitwärts verschieben oder mit den Lupenknöpfen darunter zoomen (*Zoom zurücksetzen* kehrt zum Ausschnitt der Karte zurück; die Höhenskalen passen sich dann dem vergrößerten Teil an);
+- Diagramm unter der Karte mit Bereichswahl (Ziehen), Punktwahl (Klick) und einer Anzeige aller gezeigten Kurven, während du darüberfährst; der Knopf *Kurven* unten rechts wählt die Kurven:
+  Höhe, Geschwindigkeit (braucht Zeitstempel), Herzfrequenz, Leistung und Trittfrequenz (wenn die Datei sie enthält, z. B. Garmin-`TrackPointExtension` `hr` / `cad` oder ein `power`-Eintrag). Mehrere Kurven können gleichzeitig gezeigt werden; das Diagramm folgt der Karte (es zeigt den Teil des Tracks, den die Karte zeigt, in den mittleren 60 % seiner Breite; der Teil, den die Karte zeigt, ist blau schattiert, und der mit der Maus markierte Bereich ist gelb, auch auf der Karte: Ziehe ihn, um ihn zu verschieben, die Karte folgt ihm) und lässt sich für sich mit dem Mausrad oder durch Zusammen- und Auseinanderziehen zoomen, mit zwei Fingern seitwärts verschieben oder mit den Lupenknöpfen darunter zoomen (*Zoom zurücksetzen* (und weites Herauszoomen) zeigt den ganzen Track; die Höhenskalen passen sich dann dem vergrößerten Teil an);
   die Höhenskala steht rechts, die Skala der ersten anderen Kurve links. Außerdem im Track-Editor: punktweiser Track-Editor (Punkte verschieben, einfügen, löschen, Widerrufen/Wiederholen). Seine Liste *Wegpunkte* zeigt für jeden Punkt Nummer, Position, Entfernung vom Start und Höhe, und in einer zweiten Zeile die Strecke zum nächsten Punkt: Entfernung, Zeit, Geschwindigkeit und Richtung (beim letzten Punkt keine).
 - Wegpunktdateien werden als farbige runde Marker mit einem Symbol nach dem Garmin-Symbolnamen gezeichnet. Ein Doppelklick bearbeitet einen: Ziehe den Marker, um ihn zu verschieben, ändere Name, Beschreibung und Symbol, füge Wegpunkte hinzu oder lösche sie (das Original wird vor dem Sichern gesichert).
 - Tracks werden aus dem Dateiinhalt (Zeitstempel und Geschwindigkeit) als geplant, Wanderung, Radfahrt oder Auto-/Motorradfahrt eingestuft;
@@ -57,12 +57,17 @@ auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen
   ein Symbol, eine Farbe und eine Größe; seine Position wird durch Ziehen verschoben. Das Blatt fragt jedes Mal, ob der Marker als neue GPX-Datei gesichert
   oder einer GPX-Datei hinzugefügt wird (Standard: der in der Liste gewählten Datei hinzugefügt, sonst eine neue Datei). Doppelklick auf einen Marker oder Rechtsklick →
   *Marker bearbeiten …*, um ihn später zu ändern. Symbol, Farbe und Größe werden in der Datei gespeichert (`gpxorg:micon`, `gpxorg:mcolor`, `gpxorg:msize` innerhalb des `<wpt>`).
-- Routenplanung mit Höhenprofil (Profile für Wandern, Joggen, Mountainbike, Tourenrad, Rennrad, Auto und Motorrad), gesichert als GPX. Garmin-Karten routen offline: Die Routing-Regeln werden bei jedem Start aus den eigenen Daten jeder Karte abgeleitet, sodass jede Karte funktioniert (routingfähige Karten sind in der Kartenliste markiert). Online-Karten routen auf OpenStreetMap-Daten über brouter.de (die Routenpunkte werden an diesen Server gesendet).
+- Routenplanung mit Höhenprofil (Profile für Wandern, Joggen, Mountainbike, Tourenrad, Rennrad, Motorrad und Auto), gesichert als GPX. Garmin-Karten routen offline: Die Routing-Regeln werden bei jedem Start aus den eigenen Daten jeder Karte abgeleitet, sodass jede Karte funktioniert (routingfähige Karten sind in der Kartenliste markiert). Online-Karten routen auf OpenStreetMap-Daten über brouter.de (die Routenpunkte werden an diesen Server gesendet).
   Beginne eine Route mit Rechtsklick auf die Karte (*Route hier beginnen* / *Route hier beenden*), füge Punkte durch Klick auf die Karte oder auf einen Marker hinzu (die Überschrift eines Markers wird zum
   Namen des Punkts). Jeder Routenpunkt lässt sich in der Liste umbenennen. Routen werden entweder als kompletter Track (alle Punkte), als geplante GPX-Route mit nur
   deinen Routenpunkten oder als geplante Route mit zusätzlichen Zwischenpunkten gesichert, sodass ein Gerät den Weg selbst berechnen kann. *Etappen …* teilt eine lange Route in Tage
   nach Entfernung oder Aufstieg: Es kann Übernachtungspunkte in die Route einfügen oder je Tag eine GPX-Datei sichern.
-  Die geschätzte Zeit nutzt eine Durchschnittsgeschwindigkeit je Profil (Wandern 4,5, Joggen 9, Mountainbike 15, Tourenrad 20, Rennrad 25 km/h, Auto und Motorrad 60 km/h) plus einen Zuschlag je 100 m Aufstieg (Wandern 10 Min., Joggen 6, Mountainbike 4, Tourenrad 3, Rennrad 2,5) und, nur bei Tourenrad und Rennrad, einen Abschlag je 100 m Abstieg (1 bzw. 1,5 Min.; höchstens ein Viertel der Zeit auf ebener Strecke).
+  Die geschätzte Zeit nutzt eine Durchschnittsgeschwindigkeit je Profil (Wandern 4,5, Joggen 9, Mountainbike 15, Tourenrad 20, Rennrad 25 km/h, Motorrad und Auto 60 km/h) plus einen Zuschlag je 100 m Aufstieg (Wandern 10 Min., Joggen 6, Mountainbike 4, Tourenrad 3, Rennrad 2,5) und, nur bei Tourenrad und Rennrad, einen Abschlag je 100 m Abstieg (1 bzw. 1,5 Min.; höchstens ein Viertel der Zeit auf ebener Strecke).
+
+**Routing auf dem lokalen Computer (Einstellungen → Routing)**
+- *Regionen*: Lade eine Region (einen Kontinent, ein Land oder einen Landesteil; die Liste stammt weltweit von Geofabrik), und das Programm berechnet Routen selbst, ohne Internet und ohne die Routenpunkte irgendwohin zu senden. Eine Region besteht aus den Straßen und Wegen von OpenStreetMap (zu einem kompakten Netz aufbereitet, einige Sekunden bis einige Minuten) und einem Höhenmodell (Geländekacheln, etwa 50 m Auflösung). Die Einstellungen zeigen die Größe jeder Region und den freien Platz, und eine Region lässt sich wieder löschen. Routen, die von einer geladenen Region in eine Nachbarregion führen, werden auf den zusammengefügten Regionen berechnet (die erste lange Route braucht dafür einige Sekunden und etwas Arbeitsspeicher); Routen, die keine Regionen abdecken, werden wie bisher online berechnet. Die Höhendaten der Regionen nutzt auch *Höhendaten ersetzen …* und die Routenplanung auf Garmin-Karten, wo eine Region den Track abdeckt, ist also keine Anfrage ins Internet nötig.
+- *Routen-Vorlieben*: Für jedes Profil (Wandern, Joggen, Mountainbike, Tourenrad, Rennrad, Motorrad, Pkw) lassen sich die Gewichte der Wegarten (von *Nie* bis *Bevorzugen*), *schnelle* oder *kurze* Routen (Motorrad zusätzlich *kurvig*: bevorzugt kurvige Land- und Kreisstraßen, meidet Bundesstraßen und nimmt Autobahnen zuletzt) sowie die Schalter *Fähren vermeiden* und *Mautstraßen vermeiden* einstellen. Sie gelten für Routen, die aus Regionen berechnet werden.
+- Das Aufbereiten einer Region braucht etwa das Vierfache ihrer Downloadgröße als Arbeitsspeicher; wähle deshalb Landesteile statt ganzer Kontinente.
 
 **Track-Werkzeuge und Darstellung**
 - Im Bearbeitungsmodus bietet das Scheren-Menü *Auf gewählten Bereich zuschneiden* (behält den Teil zwischen dem ersten und letzten gewählten Punkt; wähle einen Bereich durch Ziehen im Höhen-
@@ -72,7 +77,7 @@ auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen
 - *Farbe* (Paletten-Knopf): färbt den gewählten Track nach **Geschwindigkeit** (braucht Zeitstempel), **Steigung** (braucht Höhen), **Herzfrequenz**, **Leistung** oder **Trittfrequenz**, auf der Karte und im Diagramm darunter;
   blau = niedrig oder bergab, grün = mittel, rot = hoch oder steil bergauf. Oben links auf der Karte erscheint eine Legende. Standard ist die normale Trackfarbe.
 - Kleine **Richtungspfeile** (weiße Quadrate mit einem Pfeil in der Farbe des Tracks) laufen an den gewählten Tracks entlang; im selben Menü lassen sie sich abschalten.
-- Die Symbolleiste ist wie die des Finders gruppiert: Kartenansicht, Track, Bearbeiten, Route. *Darstellung → Symbolleisten-Beschriftungen anzeigen* fügt unter jedem Symbol einen kurzen Text hinzu.
+- Die Symbolleiste ist wie die des Finders gruppiert: Kartenansicht, Track, Bearbeiten, Route. Ein Rechtsklick auf eine freie Stelle der Symbolleiste und *Symbol und Text* fügt unter jedem Symbol einen kurzen Text hinzu (macOS 26 oder neuer; ältere Systeme: *Darstellung → Symbolleisten-Beschriftungen anzeigen*). Symbole, die nicht ins Fenster passen, stehen hinter dem Knopf **»**.
 - Mehrere Reiter: *Darstellung → Tab-Leiste einblenden*, dann der +-Knopf. Jeder Reiter hat seinen eigenen Ordner, seine Auswahl und seine Karte.
 
 **Fotos auf der Karte**
@@ -108,7 +113,7 @@ auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen
 **Statistik**
 - *Statistik → Track-Statistik …* (⌥⌘S): Anzahl der Tracks, Entfernung, Aufstieg und Bewegungszeit je Ordner (mit oder ohne Unterordner), je Jahr oder je Monat über alle Ordner,
   auf Wunsch nur aufgezeichnete Tracks (mit Zeitstempeln) und für ein Jahr, mit einem Balkendiagramm.
-- *Statistik → Doppelte Tracks suchen …*: Gruppen von Tracks, deren erste 100 Trackpunkte gleich sind (GPX- und FIT-Dateien werden nur miteinander verglichen, wenn der Schalter oben es erlaubt). Der vorgeschlagene Track zum Behalten ist markiert; klicke auf einen Tracknamen, um ihn
+- *Statistik → Doppelte Tracks suchen …*: Gruppen von Tracks, deren erste 100 Trackpunkte gleich sind und die etwa gleich lang am selben Ort enden (GPX- und FIT-Dateien werden nur miteinander verglichen, wenn der Schalter oben es erlaubt). Der vorgeschlagene Track zum Behalten ist markiert; klicke auf einen Tracknamen, um ihn
   im Hauptfenster zu zeigen, oder lege Kopien in den Papierkorb (immer nach einer Bestätigung; sie lassen sich aus dem Papierkorb zurückholen).
 
 ## Voraussetzungen
@@ -156,8 +161,8 @@ dem Ordner, der deine GPX-Dateien enthält.
 
 Die App liest nur die Ordner, die du wählst (und verändert Dateien nur, wenn du sie bearbeitest, sicherst oder verschiebst; bevor eine Datei überschrieben wird, kommt ihr Original in den macOS-Papierkorb (die App sagt es dir)).
 Online-Karten laden Kacheln von den Servern der Kartenanbieter, während du stöberst. Bitte beachte deren Nutzungsrichtlinien; die App bietet keine Massendownloads großer Regionen an.
-Daten verlassen deinen Mac nur für die Funktionen, die du benutzt: Kartenkacheln, Online-Routing (die Routenpunkte gehen an brouter.de), Höhenersatz (die Trackpunkte gehen an open-meteo.com)
-und Komoot-Import/-Export (an Komoot, mit deinem Login aus dem Schlüsselbund). Fotos, ihre Metadaten und der Fotocache bleiben auf deinem Mac.
+Daten verlassen deinen Computer nur für die Funktionen, die du benutzt: Kartenkacheln, Online-Routing (die Routenpunkte gehen an brouter.de; nicht bei Routen, die eine geladene Region abdeckt), das Laden von Regionen (OpenStreetMap-Auszüge von Geofabrik, Geländekacheln von AWS), Höhenersatz (die Trackpunkte gehen an open-meteo.com)
+und Komoot-Import/-Export (an Komoot, mit deinem Login aus dem Schlüsselbund). Fotos, ihre Metadaten und der Fotocache bleiben auf deinem Computer.
 
 Kartendaten und Dienste:
 - © OpenStreetMap-Mitwirkende (ODbL)

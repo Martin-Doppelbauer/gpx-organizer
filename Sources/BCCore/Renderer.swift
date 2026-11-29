@@ -3,9 +3,10 @@ import CoreGraphics
 import CoreText
 
 public struct ViewState: Equatable {
-    public var mx: Double      // centre, Web-Mercator normalised 0..1
-    public var my: Double
-    public var worldSize: Double   // pixels covering the full world width
+    // an impossible value (infinite, not a number) is never taken over: the drawing would turn it into tile numbers and stop the program
+    public var mx: Double { didSet { if !mx.isFinite { mx = oldValue } } }      // centre, Web-Mercator normalised 0..1
+    public var my: Double { didSet { if !my.isFinite { my = oldValue } } }
+    public var worldSize: Double { didSet { if !worldSize.isFinite || worldSize <= 0 { worldSize = oldValue } } }   // pixels covering the full world width
     public var width: Int
     public var height: Int
     public init(mx: Double, my: Double, worldSize: Double, width: Int, height: Int) {

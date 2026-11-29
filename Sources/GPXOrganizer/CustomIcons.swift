@@ -139,6 +139,32 @@ enum CustomIcons {
                 NSGraphicsContext.current?.compositingOperation = .clear
                 line([(12, 1.5), (8.8, 4), (14.6, 5.6), (10.8, 7.6), (12, 10.4)], width: 1.5)
                 NSGraphicsContext.current?.compositingOperation = .sourceOver
+            case "custom.castle":                                 // Burg: two battlemented towers with a lower wall and an arched gate
+                func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { NSBezierPath(rect: NSRect(x: x * k, y: y * k, width: w * k, height: h * k)).fill() }
+                r(2, 2, 6.8, 13); r(15.2, 2, 6.8, 13); r(8.8, 2, 6.4, 9)
+                for x in [2.0, 4.5, 7.0, 15.2, 17.7, 20.2] as [CGFloat] { r(x, 15, 1.8, 2.6) }                 // battlements of the towers
+                for x in [9.1, 11.2, 13.3] as [CGFloat] { r(x, 11, 1.8, 2.2) }                                 // battlements of the wall
+                NSGraphicsContext.current?.compositingOperation = .clear
+                let gate = NSBezierPath(); gate.move(to: p(10.6, 2)); gate.line(to: p(10.6, 6)); gate.appendArc(withCenter: p(12, 6), radius: 1.4 * k, startAngle: 180, endAngle: 0, clockwise: true)
+                gate.line(to: p(13.4, 2)); gate.close(); gate.fill()
+                r(4.7, 9, 1.4, 4); r(17.9, 9, 1.4, 4)                                                          // arrow slits
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
+            case "custom.palace":                                 // Schloss: central block with a dome and spire, two round corner towers with cone roofs
+                func r(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { NSBezierPath(rect: NSRect(x: x * k, y: y * k, width: w * k, height: h * k)).fill() }
+                r(6.5, 2, 11, 7); r(8.5, 2, 7, 11)
+                let dome = NSBezierPath(); dome.move(to: p(8.5, 13)); dome.appendArc(withCenter: p(12, 13), radius: 3.5 * k, startAngle: 180, endAngle: 0, clockwise: true); dome.close(); dome.fill()
+                line([(12, 16.2), (12, 22.6)], width: 1.5)
+                for x in [1.5, 17.5] as [CGFloat] {
+                    r(x, 2, 5, 9)
+                    let cone = NSBezierPath(); cone.move(to: p(x - 0.6, 11)); cone.line(to: p(x + 2.5, 17.6)); cone.line(to: p(x + 5.6, 11)); cone.close(); cone.fill()
+                }
+                NSGraphicsContext.current?.compositingOperation = .clear
+                let door = NSBezierPath(); door.move(to: p(10.7, 2)); door.line(to: p(10.7, 5.8)); door.appendArc(withCenter: p(12, 5.8), radius: 1.3 * k, startAngle: 180, endAngle: 0, clockwise: true)
+                door.line(to: p(13.3, 2)); door.close(); door.fill()
+                for x in [2.9, 19.1] as [CGFloat] { r(x, 6, 1.4, 3) }
+                for x in [8.0, 14.6] as [CGFloat] { r(x - 0.9 + 0.5, 6, 1.2, 2.6) }
+                r(11.4, 9.5, 1.2, 2.4)
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
             default: break
             }
             return true

@@ -282,7 +282,7 @@ public final class GPXFile: Identifiable {
             var eneg = false
             if q < end, q.pointee == 0x2D { eneg = true; q += 1 } else if q < end, q.pointee == 0x2B { q += 1 }
             var e = 0
-            while q < end, q.pointee >= 0x30, q.pointee <= 0x39 { e = e * 10 + Int(q.pointee - 0x30); q += 1 }
+            while q < end, q.pointee >= 0x30, q.pointee <= 0x39 { if e < 10_000 { e = e * 10 + Int(q.pointee - 0x30) }; q += 1 }        // a huge exponent must not overflow
             v *= pow(10, Double(eneg ? -e : e))
         }
         return neg ? -v : v
@@ -361,7 +361,7 @@ public final class GPXFile: Identifiable {
                         d.addPoint()
                     }
                 } else if eq(tag, len, "wpt") {
-                    if let lat = attrNumber(q, gt, "lat="), let lon = attrNumber(q, gt, "lon=") {
+                    if let lat = attrNumber(q, gt, "lat="), let lon = attrNumber(q, gt, "lon="), abs(lat) <= 90, abs(lon) <= 180 {
                         var name = "", sym = "", desc = "", micon: String?, mcolor: String?, msize: Double?
                         if gt[-1] != 0x2F, let cl = memmem(gt, end - gt, "</wpt>", 6) {
                             name = textOf(gt, up(cl), "<name>") ?? ""
@@ -461,6 +461,7 @@ public final class GPXFile: Identifiable {
                 if f.displayColor == nil { f.displayColor = text.trimmingCharacters(in: .whitespacesAndNewlines) }
             case "trkpt", "rtept": addPoint()
             case "wpt":
+                guard abs(ptLat) <= 90, abs(ptLon) <= 180 else { break }          // an impossible position (also "inf", "nan") is not shown
                 var w = Waypoint(x: Merc.x(lon: ptLon), y: Merc.y(lat: ptLat), name: wptName, sym: wptSym)
                 w.desc = wptDesc; w.iconID = wptIcon; w.colorHex = wptColor; w.size = wptSize; w.index = f.waypoints.count
                 f.waypoints.append(w)

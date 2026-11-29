@@ -105,7 +105,7 @@ struct TrackColorMenu: View {
             Divider()
             Toggle("Direction Arrows", isOn: $model.directionArrows)
         } label: { ToolIcon(systemImage: "paintpalette") }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .modifier(ToolMenuLook())
             .onHover { ToolHint.shared.text = $0 ? L("Color the selected track by speed or gradient; direction arrows") : nil }
     }
 }

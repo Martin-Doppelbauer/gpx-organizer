@@ -49,6 +49,9 @@ struct ContentView: View {
                     if let pl = model.plan {
                         Divider()
                         PlanPanel(plan: pl).frame(width: 300)
+                            .simultaneousGesture(TapGesture().onEnded { model.resumePlanning() })      // back to the planning after another file was picked
+                            .onAppear { model.refreshLocalRegion() }
+                            .onReceive(NotificationCenter.default.publisher(for: .routingChanged)) { _ in model.refreshLocalRegion() }
                     } else if let w = model.wptEdit {
                         Divider()
                         WaypointPanel(session: w).frame(width: 300)
@@ -61,7 +64,7 @@ struct ContentView: View {
                 else if model.showProfile { Divider(); ProfileHost().frame(height: 210) }
             }
         }
-        .toolbar { MainToolbar(model: model) }
+        .modifier(MainToolbarModifier(model: model))
         .onExitCommand { model.escape() }
         .modifier(KomootHook())
         .modifier(PhotoHook())
@@ -127,27 +130,65 @@ struct AerialPanel: View {
 
 // MARK: toolbar: four groups like the Finder (map view, track, editing, route)
 
+/// True for the toolbar items of macOS 26, which are drawn by the system: it puts the text under the bubble, like the Finder.
+private struct ToolNativeKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var toolNative: Bool { get { self[ToolNativeKey.self] } set { self[ToolNativeKey.self] = newValue } } }
+
+/// True for the icons inside a toolbar group of macOS 26: the group is ONE toolbar item (one bubble), so the program draws the icons and,
+/// following the toolbar's display mode (icons, icons and text, text), the texts itself.
+private struct ToolGroupedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues { var toolGrouped: Bool { get { self[ToolGroupedKey.self] } set { self[ToolGroupedKey.self] = newValue } } }
+
+/// The look of a menu in the toolbar: our own flat style, or the system's on macOS 26.
+struct ToolMenuLook: ViewModifier {
+    @Environment(\.toolNative) private var native
+    func body(content: Content) -> some View {
+        if native { content.menuIndicator(.hidden) }
+        else { content.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize() }
+    }
+}
+
 /// One toolbar icon: flat, with a soft highlight while it is switched on.
 /// Icon of a toolbar button, with a small text below it when "Show Toolbar Labels" is on.
 struct ToolIcon: View {
+    @Environment(\.toolNative) private var native
+    @Environment(\.toolGrouped) private var grouped
+    @AppStorage("toolbarDisplayMode") private var displayMode = 1          // as the system toolbar: 1 icons and text, 2 icons, 3 text
     let systemImage: String
     var label: String? = nil
     @AppStorage("toolbarLabels") private var labels = false
     private static let names: [String: String] = [
         "arrow.up.left.and.arrow.down.right": L("All"), "scope": L("Track"), "ruler": L("Measure"), "chart.xyaxis.line": L("Profile"),
-        "arrow.triangle.turn.up.right.diamond": L("Route"), "photo": L("Aerial"), "photo.fill": L("Aerial"), "pencil.and.scribble": L("Edit"),
-        "arrow.uturn.backward": L("Undo"), "arrow.uturn.forward": L("Redo"), "plus.circle": L("Add"), "minus.circle": L("Delete"),
-        "arrow.left.arrow.right": L("Reverse"), "square.and.arrow.down": L("Save"), "square.and.arrow.down.on.square": L("Save As"),
-        "checkmark.circle": L("Done"), "photo.stack": L("Photos"), "photo.stack.fill": L("Photos"), "square.and.arrow.up": L("Export"),
-        "plus.rectangle.on.folder": L("Maps"), "cable.connector": L("Garmin"), "mountain.2": L("Komoot"), "scissors": L("Tools"), "paintpalette": L("Color")]
+        "arrow.triangle.turn.up.right.diamond": L("Route"), "magnifyingglass": L("Search"), "photo": L("Aerial"), "photo.fill": L("Aerial"), "pencil.and.scribble": L("Edit"),
+        "arrow.uturn.backward": L("tb Undo"), "arrow.uturn.forward": L("tb Redo"), "plus.circle": L("tb Add"), "minus.circle": L("tb Delete"),
+        "arrow.left.arrow.right": L("tb Reverse"), "square.and.arrow.down": L("tb Save"), "square.and.arrow.down.on.square": L("tb Save As"),
+        "checkmark.circle": L("tb Done"), "photo.stack": L("Photos"), "photo.stack.fill": L("Photos"), "square.and.arrow.up": L("Export"),
+        "plus.rectangle.on.folder": L("Maps"), "cable.connector": L("Garmin"), "mountain.2": L("Komoot"), "scissors": L("tb Tools"), "paintpalette": L("Color")]
     var body: some View {
         let text = label ?? Self.names[systemImage] ?? ""
+        if grouped {
+            // the icon sits in the bubble of its group; its text stands below the bubble (like the Finder)
+            Group {
+                if displayMode == 3, !text.isEmpty { Text(text).font(.system(size: 11)).lineLimit(1).fixedSize() }
+                else { Image(systemName: systemImage).imageScale(.large) }
+            }
+            .frame(minWidth: displayMode == 3 ? 52 : (displayMode == 1 ? 48 : 40), minHeight: 36)
+            .overlay(alignment: .bottom) {
+                if displayMode == 1, !text.isEmpty {
+                    Text(text).font(.system(size: 10)).lineLimit(1).fixedSize().foregroundStyle(.primary).offset(y: 16.5)
+                }
+            }
+        } else if native {
+            // a plain label: the system shows the icon, and the text under the bubble when the toolbar is set to show text
+            Label(text.isEmpty ? systemImage : text, systemImage: systemImage)
+        } else {
         VStack(spacing: 1) {
             Image(systemName: systemImage).imageScale(.large).frame(height: 24)
             if labels, !text.isEmpty { Text(text).font(.system(size: 9)).lineLimit(1).fixedSize() }
         }
         .frame(minWidth: 30, minHeight: labels ? 36 : 26)
-        .padding(.horizontal, labels ? 2 : 0)
+        .padding(.horizontal, labels ? 10 : 0)
+        }
     }
 }
 
@@ -159,13 +200,21 @@ struct ToolButton: View {
     init(_ systemImage: String, _ help: String, on: Bool = false, action: @escaping () -> Void) {
         self.systemImage = systemImage; self.help = help; self.on = on; self.action = action
     }
+    @Environment(\.toolNative) private var native
     var body: some View {
-        Button(action: action) {
-            ToolIcon(systemImage: systemImage)
-                .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.accentColor.opacity(0.28) : Color.clear))
-                .contentShape(Rectangle())
+        Group {
+            if native {
+                Button(action: action) { ToolIcon(systemImage: systemImage) }
+                    .foregroundStyle(on ? Color.accentColor : Color.primary)
+            } else {
+                Button(action: action) {
+                    ToolIcon(systemImage: systemImage)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.accentColor.opacity(0.28) : Color.clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.plain)
         .onHover { inside in
             if inside { ToolHint.shared.text = help }
             else if ToolHint.shared.text == help { ToolHint.shared.text = nil }
@@ -205,61 +254,203 @@ struct ToolGroup<Content: View>: View {
     }
 }
 
+/// The toolbar icons for macOS before 26: one centred item with bubbles (the system toolbar of macOS 26 gets separate items, see MainToolbar).
 struct ToolbarGroups: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         HStack(spacing: 16) {
-            // Garmin device (import / send)
-            ToolGroup {
-                ToolButton("cable.connector", L("Garmin device: import activities from it, send tracks and routes to it")) {
-                    model.garminSendMode = false; model.showGarminImport = true
-                }
-                ToolButton("mountain.2", L("Komoot: download your tours, upload the selected track")) {
-                    model.komootExportMode = false; model.showKomootImport = true
-                }
-            }
-            // map view
-            ToolGroup {
-                MapChoicePicker()
-                AerialButton()
-                PhotoButton()
-                MapsMenuButton()
-            }
-            // track
-            ToolGroup {
-                ToolButton("arrow.up.left.and.arrow.down.right", L("Zoom to all displayed tracks (⌘0)")) { model.fitAll() }
-                ToolButton("scope", L("Zoom to the selected track (⌘9)")) { model.fitForeground() }
-                    .disabled(model.foreground == nil)
-                ToolButton("ruler", L("Measure distances: click points on the map (Esc ends, right-click removes the last point)"), on: model.measure != nil) { model.toggleMeasure() }
-                TrackColorMenu()
-                ToolButton("chart.xyaxis.line", L("Elevation profile of the selected track (double-click a track)"), on: model.showProfile) { model.showProfile.toggle() }
-                Menu {
-                    ForEach(ExportFormat.allCases, id: \.self) { f in Button(f.title + " …") { model.exportTrack(f) } }
-                } label: { ToolIcon(systemImage: "square.and.arrow.up") }
-                    .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-                    .disabled(model.foreground == nil && model.edit == nil)
-                    .onHover { ToolHint.shared.text = $0 ? L("Export the selected track (GPX, KML, CSV)") : nil }
-            }
-            // editing the track
+            ToolGroup { GarminKomootButtons() }
+            ToolGroup { MapGroupButtons() }
+            ToolGroup { TrackGroupButtons() }
             ToolGroup { EditControls() }
-            // route
-            ToolGroup {
-                ToolButton("arrow.triangle.turn.up.right.diamond", L("Plan a route: hiking, jogging, mountain bike, touring bike, road bike, car, motorcycle (or right-click the map: Start Route Here)"),
-                           on: model.plan != nil) { model.plan != nil ? model.stopPlanning() : model.startPlanning() }
-            }
+            ToolGroup { SearchButton() }
+            ToolGroup { RouteButton() }
         }
         .fixedSize()
+    }
+}
+
+struct GarminButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        ToolButton("cable.connector", L("Garmin device: import activities from it, send tracks and routes to it")) {
+            model.garminSendMode = false; model.showGarminImport = true
+        }
+    }
+}
+
+struct KomootButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        ToolButton("mountain.2", L("Komoot: download your tours, upload the selected track")) {
+            model.komootExportMode = false; model.showKomootImport = true
+        }
+    }
+}
+
+struct FitAllButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View { ToolButton("arrow.up.left.and.arrow.down.right", L("Zoom to all displayed tracks (⌘0)")) { model.fitAll() } }
+}
+
+struct FitSelectedButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View { ToolButton("scope", L("Zoom to the selected track (⌘9)")) { model.fitForeground() }.disabled(model.foreground == nil) }
+}
+
+struct MeasureButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        ToolButton("ruler", L("Measure distances: click points on the map (Esc ends, right-click removes the last point)"), on: model.measure != nil) { model.toggleMeasure() }
+    }
+}
+
+struct ProfileButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        ToolButton("chart.xyaxis.line", L("Elevation profile of the selected track (double-click a track)"), on: model.showProfile) { model.showProfile.toggle() }
+    }
+}
+
+struct ExportMenuButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        Menu {
+            ForEach(ExportFormat.allCases, id: \.self) { f in Button(f.title + " …") { model.exportTrack(f) } }
+        } label: { ToolIcon(systemImage: "square.and.arrow.up") }
+            .modifier(ToolMenuLook())
+            .disabled(model.foreground == nil && model.edit == nil)
+            .onHover { ToolHint.shared.text = $0 ? L("Export the selected track (GPX, KML, CSV)") : nil }
+    }
+}
+
+struct GarminKomootButtons: View {
+    var body: some View { GarminButton(); KomootButton() }
+}
+
+struct MapGroupButtons: View {
+    var body: some View {
+        MapChoicePicker()
+        AerialButton()
+        PhotoButton()
+        MapsMenuButton()
+    }
+}
+
+struct TrackGroupButtons: View {
+    var body: some View {
+        FitAllButton(); FitSelectedButton(); MeasureButton(); TrackColorMenu(); ProfileButton(); ExportMenuButton()
+    }
+}
+
+struct RouteButton: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        ToolButton("arrow.triangle.turn.up.right.diamond", L("Plan a route: hiking, jogging, mountain bike, touring bike, road bike, motorcycle, car (or right-click the map: Start Route Here)"),
+                   on: model.plan != nil) { model.plan != nil ? model.stopPlanning() : model.startPlanning() }
+    }
+}
+
+/// The toolbar: separate items on macOS 26 (the system fits as many as the window is wide, lists the rest behind the »-button and
+/// draws a bubble per group, as in the Finder); one centred item with bubbles before.
+struct MainToolbarModifier: ViewModifier {
+    let model: AppModel
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) { content.toolbar { MainToolbar26(model: model) } }
+        else { content.toolbar { MainToolbar(model: model) } }
     }
 }
 
 struct MainToolbar: ToolbarContent {
     let model: AppModel
     var body: some ToolbarContent {
-        if #available(macOS 26.0, *) {
-            ToolbarItem(placement: .principal) { ToolbarGroups().environmentObject(model) }.sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .principal) { ToolbarGroups().environmentObject(model) }
-        }
+        ToolbarItem(placement: .principal) { ToolbarGroups().environmentObject(model) }
+    }
+}
+
+/// An invisible item without background between two groups: the system draws one bubble per run of neighbouring items,
+/// so this makes the groups separate bubbles (ToolbarSpacer is not honoured for that here).
+@available(macOS 26.0, *)
+struct ToolbarGap: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItem { Color.clear.frame(width: 1, height: 20).accessibilityHidden(true) }.sharedBackgroundVisibility(.hidden)
+    }
+}
+
+/// A toolbar group: one glass bubble around its buttons, the texts of the buttons below it (as the display mode of the toolbar says).
+/// It is a ControlGroup, so that in the »-menu of a narrow window all its buttons are listed, not only the first.
+@available(macOS 26.0, *)
+struct ToolGroupBar<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View {
+        ControlGroup { content }
+            .controlGroupStyle(ToolGroupStyle())
+    }
+}
+
+@available(macOS 26.0, *)
+struct ToolGroupStyle: ControlGroupStyle {
+    @AppStorage("toolbarDisplayMode") private var displayMode = 1
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 0) { configuration.content }
+            .padding(.horizontal, 4)
+            .glassEffect(.regular, in: Capsule())
+            .padding(.bottom, displayMode == 1 ? 20 : 0)          // room for the texts under the bubble
+            .padding(.top, displayMode == 1 ? 20 : 0)             // a little room to the top of the window, in line with the map bubble
+            .environment(\.toolGrouped, true)
+    }
+}
+
+@available(macOS 26.0, *)
+struct MainToolbar26: ToolbarContent {
+    let model: AppModel
+    var body: some ToolbarContent {
+        ToolbarItem {
+            ToolGroupBar {
+                GarminButton()
+                KomootButton()
+            }
+            .environmentObject(model)
+        }.sharedBackgroundVisibility(.hidden)
+        ToolbarGap()
+        ToolbarItem { MapChoicePicker().environmentObject(model).environment(\.toolNative, true) }
+        ToolbarGap()
+        ToolbarItem {
+            ToolGroupBar {
+                AerialButton()
+                PhotoButton()
+                MapsMenuButton()
+            }
+            .environmentObject(model)
+        }.sharedBackgroundVisibility(.hidden)
+        ToolbarGap()
+        ToolbarItem {
+            ToolGroupBar {
+                FitAllButton()
+                FitSelectedButton()
+                TrackColorMenu()
+                ProfileButton()
+                EditControls()
+                ExportMenuButton()
+            }
+            .environmentObject(model)
+        }.sharedBackgroundVisibility(.hidden)
+        ToolbarGap()
+        ToolbarItem {
+            ToolGroupBar {
+                MeasureButton()
+            }
+            .environmentObject(model)
+        }.sharedBackgroundVisibility(.hidden)
+        ToolbarGap()
+        ToolbarItem {
+            ToolGroupBar {
+                SearchButton()
+                RouteButton()
+            }
+            .environmentObject(model)
+        }.sharedBackgroundVisibility(.hidden)
+        ToolbarGap()                                 // some room to the edge of the window
     }
 }
 
@@ -268,8 +459,12 @@ struct AerialButton: View {
     @EnvironmentObject var model: AppModel
     @StateObject private var open = FlagState()
     var body: some View {
-        ToolButton(model.aerialOn ? "photo.fill" : "photo", L("Aerial imagery (⇧⌘I)"), on: model.aerialOn) { open.on.toggle() }
-            .popover(isPresented: $open.on) { AerialPanel().environmentObject(model) }
+        ToolButton(model.aerialOn ? "photo.fill" : "photo", L("Aerial imagery (click: on/off, right-click or ⌥-click: options; ⇧⌘I)"), on: model.aerialOn) {
+            if NSEvent.modifierFlags.contains(.option) { open.on.toggle() } else { model.aerialOn.toggle() }
+        }
+        .overlay(RightClickCatcher { open.on = true })
+        .popover(isPresented: $open.on) { AerialPanel().environmentObject(model) }
+        .onReceive(model.menuEvents(.aerialOptions)) { _ in open.on = true }          // Map menu
     }
 }
 
@@ -278,7 +473,7 @@ struct MapChoicePicker: View {
     var body: some View {
         Picker("Map", selection: Binding(get: { model.selectedMapID ?? "" }, set: { model.selectMap($0) })) {
             Section("Online") {
-                ForEach(model.onlineSources) { s in Text(L("%@  ·  routing (online)", "\(s.name)")).tag(s.id) }
+                ForEach(model.onlineSources) { s in Text(L("%@ (online)  ·  routing", "\(s.name)")).tag(s.id) }
             }
             Section("Garmin Maps (offline)") {
                 ForEach(model.maps) { m in
@@ -292,6 +487,17 @@ struct MapChoicePicker: View {
     }
 }
 
+extension AppModel {
+    /// Asks, then deletes the stored online tiles (menu of the maps button, also in the »-menu of the toolbar).
+    func confirmDeleteOnlineTiles() {
+        let a = NSAlert()
+        a.messageText = L("Delete stored online tiles?")
+        a.informativeText = L("Only the cached map images in “Online Maps” are deleted. They are downloaded again when needed.")
+        a.addButton(withTitle: L("Delete")); a.addButton(withTitle: L("Cancel"))
+        if a.runModal() == .alertFirstButtonReturn { TileCache.shared.clearAll() }
+    }
+}
+
 struct MapsMenuButton: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
@@ -301,13 +507,7 @@ struct MapsMenuButton: View {
             Button("Routing Rules of This Map …") { model.showRoutingRules() }
             Toggle("Sharper online tiles (more data)", isOn: $model.sharpTiles)
             Button("Show Online Tile Folder in Finder") { NSWorkspace.shared.activateFileViewerSelecting([TileCache.shared.root]) }
-            Button("Delete Online Tiles …") {
-                let a = NSAlert()
-                a.messageText = L("Delete stored online tiles?")
-                a.informativeText = L("Only the cached map images in “Online Maps” are deleted. They are downloaded again when needed.")
-                a.addButton(withTitle: L("Delete")); a.addButton(withTitle: L("Cancel"))
-                if a.runModal() == .alertFirstButtonReturn { TileCache.shared.clearAll() }
-            }
+            Button("Delete Online Tiles …") { model.confirmDeleteOnlineTiles() }
             if !model.extraMapPaths.isEmpty {
                 Divider()
                 ForEach(model.extraMapPaths, id: \.self) { p in
@@ -315,9 +515,7 @@ struct MapsMenuButton: View {
                 }
             }
         } label: { ToolIcon(systemImage: "plus.rectangle.on.folder") }
-        .menuIndicator(.hidden)
-        .menuStyle(.button).buttonStyle(.plain)
-        .fixedSize()
+        .modifier(ToolMenuLook())
         .onHover { ToolHint.shared.text = $0 ? L("Maps: add Garmin maps, download an area for offline use, tile cache") : nil }
     }
 }
@@ -382,9 +580,6 @@ final class ProfileDragState: ObservableObject {
     @Published var range: (Double, Double)?
     var dragging = false
     var shiftAtStart = false
-    // moving the shaded section: the graph keeps its scale meanwhile, the map follows along the track
-    @Published var panDelta = 0.0                              // metres the section was moved
-    @Published var frozen: (lo: Double, hi: Double)?            // the stretch at the start of the move
     private var monitor: Any?
     func installMonitor(_ handler: @escaping (NSEvent) -> NSEvent?) {
         removeMonitor()
@@ -392,9 +587,21 @@ final class ProfileDragState: ObservableObject {
     }
     func removeMonitor() { if let m = monitor { NSEvent.removeMonitor(m); monitor = nil } }
     var plotRect = CGRect.zero                                 // plot area in window coordinates (top left origin)
-    var panning = false
-    var panStartDist = 0.0
-    var startMap = (0.0, 0.0)
+    // moving the yellow range: it keeps its length and slides along the track; the map follows when it would leave the visible part
+    var moving = false
+    var moveStart = 0.0                                        // where in the graph (metres) the range was grabbed
+    /// The mouse pointer over the yellow range: an open hand, a closed one while it is moved (0 = normal, 1 = open, 2 = closed).
+    private var hand = 0
+    func setHand(_ h: Int) {
+        guard h != hand else { return }
+        if hand != 0 { NSCursor.pop() }
+        hand = h
+        if h == 1 { NSCursor.openHand.push() } else if h == 2 { NSCursor.closedHand.push() }
+    }
+    var moveBase: (lo: Double, hi: Double) = (0, 0)             // the range when it was grabbed
+    var lastTick = 0.0
+    var edgeTimer: Timer?                                      // scrolls the zoomed graph while the range is held at its edge
+    func stopEdge() { edgeTimer?.invalidate(); edgeTimer = nil }
 }
 
 struct ProfileHost: View {
@@ -430,33 +637,37 @@ struct ProfileView: View {
                 Spacer()
                 if let p = model.profile, p.totalDistance > 0 {
                     Text(String(format: "%.1f km", p.totalDistance / 1000))
+                    if p.movingSeconds >= 60 {                           // the whole riding time of the track (pauses are not counted)
+                        Text(String(format: "%d:%02d h", Int(p.movingSeconds) / 3600, Int(p.movingSeconds) % 3600 / 60)).help(L("Riding time (without pauses)"))
+                    }
                     shown(p).enumerated().reduce(Text("")) { acc, e in
                         acc + Text((e.offset > 0 ? "   " : "") + e.element.stats(p)).foregroundColor(e.element == .elevation ? Color.primary : e.element.color)
                     }
                     .minimumScaleFactor(0.55)
                 }
-                Button { model.showProfile = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
+                Button { model.showProfile = false } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 20)).frame(width: 28, height: 26).contentShape(Rectangle()) }
+                    .buttonStyle(.plain).help(L("Close the elevation profile"))
             }
-            .font(.caption).monospacedDigit().lineLimit(1)
-            if let p = model.profile, hasAnyData(p) { chart(p) }
+            .font(.system(size: 13)).monospacedDigit().lineLimit(1)             // the figures as big as the title of the track
+            if let p = model.profile, hasAnyData(p) { chart(p).padding(.top, 10) }       // the curves a little lower, away from the title
             else if model.profile != nil {
                 Text("No elevation, speed, heart rate, power or cadence data in this file.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Text(model.plan != nil ? L("The elevation profile appears when a route is calculated.") : L("Select a track (double-click) to see its elevation profile.")).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             HStack {
-                Text("Click: select point · Drag: mark a range · Scroll or pinch: zoom the graph, sideways: move it · Drag the shaded part: moves the map along the track")
+                Text("Click: select point · Drag: mark a range, drag the yellow range to move it · Scroll or pinch: zoom the graph, sideways: move it")
                     .font(.caption2).foregroundStyle(.secondary)
                 Spacer()
                 if let p = model.profile, hasAnyData(p) {
-                    HStack(spacing: 6) {
-                        Button { zoomGraph(p, factor: 1 / 1.6, at: 0.5) } label: { Image(systemName: "minus.magnifyingglass") }.help("Zoom out the graph")
-                        Button { zoomGraph(p, factor: 1.6, at: 0.5) } label: { Image(systemName: "plus.magnifyingglass") }.help("Zoom in the graph (or scroll / pinch over it)")
-                        if model.profileZoom != nil {
-                            Button("Reset Zoom") { model.profileZoom = nil }.help("Show the graph as the map shows it again")
+                    HStack(spacing: 8) {
+                        Button { zoomGraph(p, factor: 1 / 1.6, at: 0.5) } label: { Image(systemName: "minus.magnifyingglass").font(.system(size: 18)).frame(width: 30, height: 24) }.help("Zoom out the graph")
+                        Button { zoomGraph(p, factor: 1.6, at: 0.5) } label: { Image(systemName: "plus.magnifyingglass").font(.system(size: 18)).frame(width: 30, height: 24) }.help("Zoom in the graph (or scroll / pinch over it)")
+                        if !showsWholeTrack(p) {
+                            Button("Reset Zoom") { model.profileZoom = (0, p.totalDistance) }.help("Show the whole track in the graph")
                         }
                     }
-                    .buttonStyle(.borderless).controlSize(.small)
+                    .buttonStyle(.bordered).controlSize(.regular)
                     ProfileContentButton(profile: p)
                 }
             }
@@ -477,6 +688,35 @@ struct ProfileView: View {
             s += c == .elevation ? String(format: " · %.0f m", v) : (c == .speed ? String(format: " · %.1f km/h", v) : String(format: " · %.0f %@", v, c.unit))
         }
         return s
+    }
+
+    private static func kmLabel(_ x: Double) -> String {
+        let r = (x * 10).rounded() / 10
+        return (r == r.rounded() ? String(format: "%.0f", r) : String(format: "%.1f", r)) + " km"
+    }
+
+    private static let clock: DateFormatter = {
+        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"; return f
+    }()
+
+    /// The tooltip at a position of the graph: the distance, then one line for every curve that is shown (name and value in its color).
+    @ViewBuilder
+    private func readoutView(_ p: Profile, _ chans: [ProfileChannel], _ i: Int, heading: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if let h = heading { Text(h).fontWeight(.semibold) }
+            Text(String(format: "%.2f km", p.dist[i] / 1000)).fontWeight(.semibold)
+            if i < p.time.count, p.time[i].isFinite {              // the clock time of the point (local time), when the track has time stamps
+                Text(Self.clock.string(from: Date(timeIntervalSince1970: p.time[i])))
+            }
+            ForEach(chans) { c in
+                let v = c.values(p)[i]
+                let name = c.title.replacingOccurrences(of: " (rpm)", with: "")
+                let value = c == .elevation ? String(format: "%.0f m", v) : (c == .speed ? String(format: "%.1f km/h", v) : String(format: "%.0f %@", v, c.unit))
+                Text("\(name): \(value)").foregroundStyle(c.color)
+            }
+        }
+        .font(.caption2).padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+        .fixedSize()                    // its natural size (the line it is attached to has no width)
     }
 
     private func nearest(_ p: Profile, _ d: Double) -> Int {
@@ -523,39 +763,38 @@ struct ProfileView: View {
                     }
                 }
             }
-            if let r = drag.range {
+            // the chosen range: the same stretch is yellow on the map. While a new one is dragged it is shown, otherwise the last chosen one
+            // stays until a click in the graph (or another track) removes it, whatever is zoomed or moved in the graph or on the map.
+            if let r = drag.range ?? model.profileHighlight {
                 RectangleMark(xStart: .value("a", min(r.0, r.1) / 1000), xEnd: .value("b", max(r.0, r.1) / 1000),
                               yStart: .value("lo", 0.0), yEnd: .value("hi", 1.0))
                     .foregroundStyle(.yellow.opacity(0.35))
             }
-            if let w = window() {                                    // the section the map shows: can be grabbed and moved
-                let d = drag.panDelta
-                RectangleMark(xStart: .value("a", (w.lo + d) / 1000), xEnd: .value("b", (w.hi + d) / 1000),
+            // the parts of the track the map shows (can be several); only the map decides, not the graph's own zoom or position.
+            ForEach(Array(model.profileWindows.enumerated()), id: \.offset) { _, w in
+                RectangleMark(xStart: .value("a", w.lo / 1000), xEnd: .value("b", w.hi / 1000),
                               yStart: .value("lo", 0.0), yEnd: .value("hi", 1.0))
                     .foregroundStyle(Color.accentColor.opacity(0.10))
             }
             if selected.count >= 2, let f = selected.first, let l = selected.last {
                 RectangleMark(xStart: .value("a", f.dist / 1000), xEnd: .value("b", l.dist / 1000),
                               yStart: .value("lo", 0.0), yEnd: .value("hi", 1.0))
-                    .foregroundStyle(.blue.opacity(0.18))
+                    .foregroundStyle(.yellow.opacity(0.35))             // like the stretch on the map
             }
-            if let pr = primary, let r = ranges[pr] {
-                ForEach(selected.prefix(80), id: \.id) { row in
-                    PointMark(x: .value("km", row.dist / 1000), y: .value("y", norm(pr, pr.values(p)[nearest(p, row.dist)], r)))
-                        .foregroundStyle(.red).symbolSize(selected.count == 1 ? 90 : 28)
-                }
-            }
+            // (the selected points are marked red on the map only; in the graph the stretch is yellow and one point has its line)
             if selected.count == 1, let r = selected.first {
                 RuleMark(x: .value("km", r.dist / 1000)).foregroundStyle(.red.opacity(0.6))
-                    .annotation(position: .top, alignment: .leading) {
-                        Text(L("Point %@ · ", "\(r.n)") + readout(p, chans, nearest(p, r.dist)))
-                            .font(.caption2).padding(3).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    .annotation(position: .overlay, alignment: r.dist / 1000 > (domain(p).lowerBound + domain(p).upperBound) / 2 ? .topTrailing : .topLeading,
+                                overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                        readoutView(p, chans, nearest(p, r.dist), heading: L("Point %@", "\(r.n)"))
                     }
             }
             if let c = model.profileCursor, c < p.dist.count {
                 RuleMark(x: .value("km", p.dist[c] / 1000)).foregroundStyle(.orange.opacity(0.7))
-                    .annotation(position: .top, alignment: .leading, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text(readout(p, chans, c)).font(.caption2).padding(3).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    // inside the plot (the strip above it is too low for one line per curve); to the right of the line, in the right half to its left
+                    .annotation(position: .overlay, alignment: p.dist[c] / 1000 > (domain(p).lowerBound + domain(p).upperBound) / 2 ? .topTrailing : .topLeading,
+                                overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
+                        readoutView(p, chans, c)
                     }
             }
         }
@@ -579,34 +818,45 @@ struct ProfileView: View {
         }
         .chartYAxisLabel(position: .leading) { if let l = leftCh { Text(l.unit).foregroundStyle(l.color) } }
         .chartYAxisLabel(position: .trailing) { if showEle { Text("m").foregroundStyle(ProfileChannel.elevation.color) } }
-        .chartXAxisLabel("km", alignment: .trailing)
+        .chartXAxis {                                    // the unit stands next to the numbers (no extra line below the graph)
+            AxisMarks { v in
+                AxisGridLine()
+                AxisTick()
+                AxisValueLabel { if let x = v.as(Double.self) { Text(Self.kmLabel(x)) } }
+            }
+        }
         .chartOverlay { proxy in
             GeometryReader { geo in
                 Rectangle().fill(.clear).contentShape(Rectangle())
                     .onAppear { updatePlotRect(proxy, geo) }
+                    .onDisappear { drag.setHand(0); drag.stopEdge() }
                     .onChange(of: geo.size) { _ in updatePlotRect(proxy, geo) }
                     .onContinuousHover { phase in
                         switch phase {
                         case .active(let loc):
                             if let d = dist(proxy, geo, loc.x, p) { model.profileCursor = nearest(p, d) }
-                        case .ended: model.profileCursor = nil
+                            if drag.moving { drag.setHand(2) }
+                            else if model.edit == nil, let h = model.profileHighlight, let d = rawDist(proxy, geo, loc.x), d >= h.0, d <= h.1 { drag.setHand(1) }
+                            else { drag.setHand(0) }
+                        case .ended: model.profileCursor = nil; if !drag.moving { drag.setHand(0) }
                         }
                     }
                     .gesture(DragGesture(minimumDistance: 0)
                         .onChanged { v in
                             if !drag.dragging {
                                 drag.dragging = true; drag.shiftAtStart = NSEvent.modifierFlags.contains(.shift)
-                                // a drag that starts inside the shaded section moves that section (and the map with it)
-                                if let w = window(), let a = rawDist(proxy, geo, v.startLocation.x), a >= w.lo, a <= w.hi {
-                                    drag.panning = true; drag.panStartDist = a; drag.frozen = w
-                                    drag.startMap = (model.view.mx, model.view.my)
+                                // a drag that starts inside the yellow range grabs it and slides it along the track
+                                if model.edit == nil, let h = model.profileHighlight, let a = rawDist(proxy, geo, v.startLocation.x), a >= h.0, a <= h.1 {
+                                    drag.moving = true; drag.moveStart = a; drag.moveBase = (h.0, h.1); drag.setHand(2)
                                 }
                             }
-                            if drag.panning {
-                                guard abs(v.translation.width) > 3, let w = drag.frozen, let now = rawDist(proxy, geo, v.location.x) else { return }
-                                let d = max(-w.lo, min(p.totalDistance - w.hi, now - drag.panStartDist))
-                                drag.panDelta = d
-                                moveMap(p, from: (w.lo + w.hi) / 2, to: (w.lo + w.hi) / 2 + d)
+                            if drag.moving {
+                                if abs(v.translation.width) > 3 { updateEdgeScroll() }          // also with the pointer outside the plot (no distance there)
+                                guard abs(v.translation.width) > 3, let now = rawDist(proxy, geo, v.location.x) else { return }
+                                let b = drag.moveBase
+                                let d = max(-b.lo, min(p.totalDistance - b.hi, now - drag.moveStart))
+                                model.profileHighlight = (b.lo + d, b.hi + d)
+                                model.keepRangeVisible(p)
                                 return
                             }
                             if abs(v.translation.width) > 3,
@@ -615,9 +865,12 @@ struct ProfileView: View {
                             }
                         }
                         .onEnded { v in
-                            if drag.panning {
-                                drag.panning = false; drag.dragging = false; drag.shiftAtStart = false; drag.frozen = nil; drag.panDelta = 0
-                                model.updateProfileWindow()
+                            if drag.moving {
+                                let moved = abs(v.translation.width) > 3
+                                drag.stopEdge()
+                                drag.moving = false; drag.dragging = false; drag.shiftAtStart = false
+                                if !moved, let b = dist(proxy, geo, v.location.x, p) { model.profileClick(distance: b, extend: false) }   // a click without moving: no range any more
+                                drag.setHand(moved ? 1 : 0)
                                 return
                             }
                             let shift = drag.shiftAtStart
@@ -633,12 +886,50 @@ struct ProfileView: View {
         }
     }
 
-    /// Moves the map by the way between two places of the track (the zoom stays).
-    private func moveMap(_ p: Profile, from d0: Double, to d1: Double) {
-        let i0 = nearest(p, d0), i1 = nearest(p, d1)
-        model.view.mx = drag.startMap.0 + (Merc.x(lon: p.lon[i1]) - Merc.x(lon: p.lon[i0]))
-        model.view.my = drag.startMap.1 + (Merc.y(lat: p.lat[i1]) - Merc.y(lat: p.lat[i0]))
-        model.viewRevision += 1
+    /// The mouse position in the window (top left origin, like `plotRect`).
+    private func mouseInWindow() -> CGPoint? {
+        guard let w = NSApp.keyWindow ?? NSApp.mainWindow, let h = w.contentView?.bounds.height else { return nil }
+        let q = w.convertPoint(fromScreen: NSEvent.mouseLocation)
+        return CGPoint(x: q.x, y: h - q.y)
+    }
+
+    /// While the yellow range is held at the left or right end of a zoomed graph, the graph scrolls on (also when the mouse rests there),
+    /// the faster the further the pointer is outside. The range follows the pointer. Without zoom the whole track is shown: nothing to scroll.
+    private func updateEdgeScroll() {
+        guard drag.moving, model.profileZoom != nil, let pt = mouseInWindow() else { drag.stopEdge(); return }
+        let r = drag.plotRect
+        guard r.width > 10 else { drag.stopEdge(); return }
+        let t = (pt.x - r.minX) / r.width
+        guard t < 0.04 || t > 0.96 else { drag.stopEdge(); return }
+        guard drag.edgeTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.03, repeats: true) { _ in
+            DispatchQueue.main.async { edgeScrollTick() }
+        }
+        drag.lastTick = Date().timeIntervalSinceReferenceDate
+        RunLoop.main.add(timer, forMode: .common)                 // also runs while the mouse button is held (event tracking mode)
+        drag.edgeTimer = timer
+    }
+
+    private func edgeScrollTick() {
+        guard drag.moving, let p = model.profile, model.profileZoom != nil, let pt = mouseInWindow() else { drag.stopEdge(); return }
+        let r = drag.plotRect
+        let t = (pt.x - r.minX) / r.width
+        let beyond = t < 0.04 ? t - 0.04 : (t > 0.96 ? t - 0.96 : 0)
+        guard beyond != 0 else { drag.stopEdge(); return }
+        // speed in graph widths per second: 0.5 at the edge, up to 1.5 when the pointer is well outside; by the clock, not by the number of steps
+        let now0 = Date().timeIntervalSinceReferenceDate
+        let dt = min(0.1, max(0.0, now0 - drag.lastTick)); drag.lastTick = now0
+        let speed = 0.5 + min(1, abs(beyond) * 8)
+        let pan = (beyond < 0 ? -1.0 : 1.0) * speed * dt
+        zoomGraph(p, factor: 1, at: 0.5, pan: pan)
+        // the range follows the pointer: the point under it, in the graph as it is now
+        guard let z2 = model.profileZoom else { return }
+        let tt = max(0, min(1, t))
+        let now = z2.lo + tt * (z2.hi - z2.lo)
+        let b = drag.moveBase
+        let d = max(-b.lo, min(p.totalDistance - b.hi, now - drag.moveStart))
+        model.profileHighlight = (b.lo + d, b.hi + d)
+        model.keepRangeVisible(p)
     }
 
     private func updatePlotRect(_ proxy: ChartProxy, _ geo: GeometryProxy) {
@@ -655,7 +946,8 @@ struct ProfileView: View {
         var lo = pivot - t * w + pan * w
         lo = max(0, min(total - w, lo))
         w = min(w, total)
-        if w >= total - 1 { model.profileZoom = nil; return }
+        // zoomed out as far as it goes: the whole track (not "as the map shows it", which would be a small stretch of a long track)
+        if w >= total - 1 { model.profileZoom = (0, total); return }
         model.profileZoom = (lo, lo + w)
     }
 
@@ -680,8 +972,14 @@ struct ProfileView: View {
         return nil
     }
 
+    /// True when the graph shows the whole track.
+    private func showsWholeTrack(_ p: Profile) -> Bool {
+        let d = domain(p)
+        return d.lowerBound <= 0.0005 && d.upperBound >= p.totalDistance / 1000 - 0.0005
+    }
+
     /// The stretch shown by the map (or, while it is moved, the stretch at the start of the move).
-    private func window() -> (lo: Double, hi: Double)? { drag.frozen ?? model.profileWindow }
+    private func window() -> (lo: Double, hi: Double)? { model.profileWindow }
 
     /// x range of the graph in km: the map's stretch takes the middle 60 % (20 % to 80 % of the width), the rest of the track is around it.
     private func domain(_ p: Profile) -> ClosedRange<Double> {
@@ -706,13 +1004,13 @@ struct ProfileView: View {
     }
 }
 
-/// "Content" button below the graph: which curves are drawn and how the track is colored.
+/// "Curves" button below the graph: which curves are drawn and how the track is colored.
 struct ProfileContentButton: View {
     @EnvironmentObject var model: AppModel
     let profile: Profile
     @StateObject private var open = FlagState()
     var body: some View {
-        Button { open.on.toggle() } label: { Label("Content", systemImage: "slider.horizontal.3") }
+        Button { open.on.toggle() } label: { Label("Curves", systemImage: "slider.horizontal.3") }
             .controlSize(.small)
             .help("Choose the curves of the graph and the coloring of the track")
             .popover(isPresented: $open.on, arrowEdge: .top) { ProfileContentPanel(profile: profile).environmentObject(model) }
@@ -781,7 +1079,7 @@ struct PointsPanel: View {
                 Text("Waypoints").font(.headline)
                 Text("\(edit.pointCount)").foregroundStyle(.secondary).monospacedDigit()
                 Spacer()
-                Button { model.exitEditor() } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
+                Button { model.exitEditor() } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 20)).frame(width: 28, height: 26).contentShape(Rectangle()) }.buttonStyle(.plain)
                     .help("Close waypoint editor (Esc)")
             }
             HStack {
@@ -845,33 +1143,9 @@ struct SidebarFooter: View {
             Button { model.goUp() } label: { Image(systemName: "arrow.up") }
                 .disabled(!model.canGoUp)
                 .help(L("Go to parent folder: %@", "\(model.rootURL.deletingLastPathComponent().lastPathComponent)"))
-            Menu {
-                // path of the current folder up to the volume, like Finder's path bar
-                ForEach(ancestors, id: \.path) { u in
-                    Button {
-                        model.chooseRoot(u)
-                    } label: {
-                        Label(FileManager.default.displayName(atPath: u.path), systemImage: u.path == model.rootURL.path ? "checkmark" : (u.path == "/" ? "internaldrive" : "folder"))
-                    }
-                }
-                let subs = (model.tree?.children ?? []).filter { $0.isFolder }
-                if !subs.isEmpty {
-                    Divider()
-                    Section("Subfolders") {
-                        ForEach(Array(subs.prefix(60)), id: \.numericID) { n in
-                            Button { model.chooseRoot(n.url) } label: { Label(n.name, systemImage: "folder") }
-                        }
-                    }
-                }
-            } label: {
-                Image(systemName: "folder.fill").foregroundStyle(.secondary)
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help("Show folder hierarchy and switch folders")
-            Text(model.rootURL.lastPathComponent).lineLimit(1).font(.caption).help(model.rootURL.path)
             Spacer()
-            if model.loadingCount > 0 { ProgressView().controlSize(.small); Text("\(model.loadingCount)").font(.caption).monospacedDigit() }
-            Button("Folder…") { chooseFolder() }.controlSize(.small)
+            if model.loadingCount > 0 { ProgressView().controlSize(.small); Text("\(model.loadingCount)").font(.system(size: 13)).monospacedDigit() }
+            Button("Folder…") { chooseFolder() }.controlSize(.regular).font(.system(size: 13))
         }
         }
         .padding(8)
@@ -882,7 +1156,8 @@ struct SidebarFooter: View {
 
 
 /// Bottom bar of the sidebar: controls the route list / map overlay.
-struct RouteListFooter: View {
+/// The switch for the tracks of the subfolders (under the search field of the file list).
+struct SubfoldersToggle: View {
     @EnvironmentObject var model: AppModel
     var body: some View {
         HStack {
@@ -891,10 +1166,44 @@ struct RouteListFooter: View {
                 .help("Also shows the routes of all subfolders in the list and on the map")
             Spacer()
         }
-        .padding(8)
+        .font(.system(size: 13))                                   // as big as the folder names
+        .padding(.horizontal, 10).padding(.vertical, 4)
     }
 }
 
+/// Below the file list: number of tracks, distance, time and climb of the marked tracks added up (one marked track: its own values;
+/// nothing marked: all tracks of the list).
+struct RouteListFooter: View {
+    @EnvironmentObject var model: AppModel
+
+    private var summary: String? {
+        let ids: [String]
+        if model.multiSelected.count > 1 { ids = Array(model.multiSelected) }
+        else if let f = model.foregroundPath { ids = [f] }
+        else { ids = model.fileRows.map(\.id) }
+        var n = 0, meters = 0.0, seconds = 0.0, climb = 0.0
+        for id in ids {
+            guard let f = model.cache[id], !f.isWaypointFile else { continue }
+            n += 1; meters += f.distance; seconds += f.movingSeconds; climb += f.ascent
+        }
+        guard n > 0 else { return nil }
+        var parts = [n == 1 ? L("1 track") : L("%@ tracks", "\(n)")]
+        let nf = NumberFormatter(); nf.numberStyle = .decimal; nf.maximumFractionDigits = meters >= 100_000 ? 0 : 1; nf.minimumFractionDigits = nf.maximumFractionDigits
+        parts.append(L("%@ km total", nf.string(from: NSNumber(value: meters / 1000)) ?? "\(Int(meters / 1000))"))
+        if seconds >= 60 { parts.append(L("%@ total time", String(format: "%d:%02d h", Int(seconds) / 3600, Int(seconds) % 3600 / 60))) }
+        if climb >= 1 { nf.maximumFractionDigits = 0; nf.minimumFractionDigits = 0
+            parts.append(L("%@ m total climb", nf.string(from: NSNumber(value: climb.rounded())) ?? "\(Int(climb.rounded()))")) }
+        return parts.joined(separator: ", ")
+    }
+
+    var body: some View {
+        HStack {
+            Text(summary ?? " ").font(.caption).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+}
 
 /// One dialog for Komoot: Import / Export are switched inside it.
 struct KomootDialog: View {
@@ -921,19 +1230,42 @@ struct KomootHook: ViewModifier {
 }
 
 
-/// Turns off the system's own "Icon and Text / Text only" choice of the toolbar; the labels are offered as View > Show Toolbar Labels.
-struct ToolbarTweak: ViewModifier {
-    func body(content: Content) -> some View {
-        content.onAppear {
-            for delay in [0.1, 0.6, 1.5] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                    for w in NSApp.windows {
-                        if #available(macOS 15.0, *) { w.toolbar?.allowsDisplayModeCustomization = false }
-                        w.toolbar?.displayMode = .iconOnly
+/// Toolbar display mode.
+/// macOS 26: the system decides, like in the Finder (right-click on an empty part of the toolbar: icons, icons and text, text; the text
+/// stands under the bubbles). The choice is remembered here, because the toolbar is rebuilt at every start.
+/// Older macOS: icons only, or with the text inside the bubble when "Show Toolbar Labels" (View menu) is on.
+final class ToolbarModeKeeper: ObservableObject {
+    private var observed: [ObjectIdentifier: NSKeyValueObservation] = [:]
+    func apply(labels: Bool) {
+        for delay in [0.0, 0.1, 0.6, 1.5, 4.0, 10.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
+                for w in NSApp.windows {
+                    guard let tb = w.toolbar else { continue }
+                    if #available(macOS 26.0, *) {
+                        if let m = AppModel.all.allObjects.first(where: { $0.window === w }) { OverflowMenus.shared.install(in: tb, model: m) }
+                        if observed[ObjectIdentifier(tb)] == nil {
+                            let saved = UserDefaults.standard.object(forKey: "toolbarDisplayMode") as? Int
+                            if let saved, let m = NSToolbar.DisplayMode(rawValue: UInt(saved)) { tb.displayMode = m }
+                            observed[ObjectIdentifier(tb)] = tb.observe(\.displayMode, options: [.new]) { t, _ in
+                                UserDefaults.standard.set(Int(t.displayMode.rawValue), forKey: "toolbarDisplayMode")
+                            }
+                        }
+                    } else {
+                        if #available(macOS 15.0, *) { tb.allowsDisplayModeCustomization = false }
+                        tb.displayMode = .iconOnly
                     }
                 }
             }
         }
+    }
+}
+
+struct ToolbarTweak: ViewModifier {
+    @AppStorage("toolbarLabels") private var labels = false
+    @StateObject private var keeper = ToolbarModeKeeper()
+    func body(content: Content) -> some View {
+        content
+            .onAppear { keeper.apply(labels: labels) }
     }
 }
 

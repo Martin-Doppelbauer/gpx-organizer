@@ -25,7 +25,7 @@ Der wichtigste Gedanke: **Deine Ordner sind die Datenbank.** Was du in der linke
 - **Mitte – die Karte:** Alle Tracks des gewählten Ordners sind darauf eingezeichnet. Der gewählte Track ist hervorgehoben.
 - **Unter der Karte – das Diagramm:** das Höhenprofil des gewählten Tracks (und, wenn vorhanden, Geschwindigkeit, Herzfrequenz, Leistung und Trittfrequenz).
 - **Oben – die Symbolleiste:** Knöpfe für das Garmin-Gerät, die Kartenwahl, Luftbilder, Fotos, Zoomen, Messen, Farben, das Diagramm, Export, Bearbeiten und Routenplanung.
-  Wenn du nicht weißt, was ein Knopf tut, halte die Maus kurz darauf: Ein Hinweis erscheint. *Darstellung → Symbolleisten-Beschriftungen anzeigen* schreibt ein kurzes Wort unter jedes Symbol.
+  Wenn du nicht weißt, was ein Knopf tut, halte die Maus kurz darauf: Ein Hinweis erscheint. Mit einem Rechtsklick auf eine freie Stelle der Symbolleiste und *Symbol und Text* steht ein kurzes Wort unter jedem Symbol (wie im Finder). Ist das Fenster zu schmal für alle Symbole, stehen die übrigen hinter dem Knopf **»**.
 
 ## Tracks ansehen
 
@@ -35,7 +35,7 @@ Der wichtigste Gedanke: **Deine Ordner sind die Datenbank.** Was du in der linke
 - **Alles zeigen:** <kbd>⌘</kbd><kbd>0</kbd> zoomt auf alle gezeigten Tracks, <kbd>⌘</kbd><kbd>9</kbd> auf den gewählten Track.
 - **Mehrere Ordner gleichzeitig:** Schalte **Tracks der Unterordner anzeigen** (unten links) ein, um die Tracks aller Ordner unterhalb des aktuellen zu sehen.
 - **Das Diagramm zoomen:** Scrolle mit dem Mausrad (oder ziehe auf dem Trackpad zwei Finger auseinander) über dem Diagramm, um einen Teil des Tracks zu vergrößern; die Skalen für Höhe und Herzfrequenz passen sich dann diesem Teil an, sodass Einzelheiten sichtbar werden. Zwei Finger seitwärts verschieben den vergrößerten Teil, die Lupenknöpfe unter dem Diagramm zoomen hinein und heraus, und *Zoom zurücksetzen* geht zurück. Ohne eigenen Zoom zeigt das Diagramm den Teil des Tracks, den die Karte zeigt; das hellblaue Band ist dieser Teil, und wenn du es ziehst, wandert die Karte am Track entlang.
-- **Das Diagramm:** Klicke auf einen Punkt im Diagramm, um diese Stelle auf der Karte zu sehen; ziehe, um eine Strecke zu markieren. Der Knopf **Inhalt** unten rechts am Diagramm wählt, welche Kurven gezeigt werden (Höhe, Geschwindigkeit, Herzfrequenz, Leistung, Trittfrequenz).
+- **Das Diagramm:** Klicke auf einen Punkt im Diagramm, um diese Stelle auf der Karte zu sehen; ziehe, um eine Strecke zu markieren. Der Knopf **Kurven** unten rechts am Diagramm wählt, welche Kurven gezeigt werden (Höhe, Geschwindigkeit, Herzfrequenz, Leistung, Trittfrequenz).
 - **Farben der Tracks:** Ein Track ohne eigene Farbe wird blau gezeichnet für eine Radfahrt, grün für eine Wanderung, lila für Joggen, rot für eine Auto- oder Motorradfahrt und grau für alles andere (das Programm unterscheidet sie an der Durchschnittsgeschwindigkeit). Diese Farben und die Geschwindigkeitsgrenzen kannst du in *Einstellungen → Allgemein → Track-Symbole und -Farben nach Geschwindigkeit* ändern. Eine Farbe, die du selbst für eine Datei wählst, hat immer Vorrang.
 - **Farben:** Der Paletten-Knopf in der Symbolleiste färbt den Track nach Geschwindigkeit, Steigung, Herzfrequenz, Leistung oder Trittfrequenz, damit du auf einen Blick siehst, wo du schnell warst oder wo es steil war. Kleine Pfeile zeigen die Fahrtrichtung.
 - **Messen:** Mit dem Lineal-Knopf klickst du Punkte auf der Karte an und erfährst die Entfernung.
@@ -52,7 +52,7 @@ Der wichtigste Gedanke: **Deine Ordner sind die Datenbank.** Was du in der linke
 - **Löschen:** Rechtsklick → *Löschen …*. Dateien und Ordner kommen nur in den **Papierkorb**, du kannst sie also jederzeit zurückholen.
 - **Tracks zusammenfügen:** Wähle mehrere Dateien, Rechtsklick → *… Dateien zusammenfügen …*. Es entsteht eine neue Datei; die Originale bleiben.
 - **Sortieren:** Das Menü über der Dateiliste sortiert nach Name, Symbolgruppe, Typ oder Datum. *Reihenfolge umkehren* dreht jede Sortierung um.
-- **Suchen:** Tippe in das Suchfeld über der Liste. Das Programm durchsucht alle Ordner: Dateinamen, Ordnernamen, Tracktypen und die Namen innerhalb der Dateien. Leere das Feld, um zurückzukehren.
+- **Suchen:** Tippe in das Suchfeld über der Liste. Das Programm durchsucht den angezeigten Ordner (und seine Unterordner, wenn **Tracks der Unterordner anzeigen** eingeschaltet ist): Dateinamen, Ordnernamen, Tracktypen und die Namen innerhalb der Dateien. Leere das Feld, um zurückzukehren.
 - **Symbole und Farben:** Jede Datei hat ein Symbol (Wanderung, Radfahrt, Auto, Berge …) und kann eine eigene Trackfarbe und Linienbreite haben. Rechtsklick auf eine oder mehrere Dateien → *Symbol wählen …*, *Symbolfarbe*, *Trackfarbe*, *Trackbreite*. Das wird in der Datei selbst gespeichert, ist also auch noch da, wenn du sie auf einen anderen Computer kopierst. *Stil zurücksetzen* nimmt es zurück.
 - **Ein Sicherheitsnetz:** Bevor das Programm eine Datei verändert, legt es zuerst das Original in den Papierkorb.
 - **Neu laden:** Wenn ein anderes Programm deine Ordner verändert hat, liest <kbd>⌘</kbd><kbd>R</kbd> sie neu ein (meist bemerkt das Programm es von selbst).
@@ -60,7 +60,7 @@ Der wichtigste Gedanke: **Deine Ordner sind die Datenbank.** Was du in der linke
 ## Karten
 
 - **Eine Karte wählen:** Der Kartenname in der Symbolleiste ist ein Menü. Vier Online-Karten sind enthalten: OpenTopoMap und TopPlusOpen (gut zum Wandern und Radfahren), TopPlusOpen gray und OpenStreetMap.
-- **Karten im Garmin-Format:** Karten im Garmin-Format (`.img`-Dateien oder `.gmap`-Ordner) funktionieren ohne Internet, und das Programm kann damit sogar Routen planen. Du musst sie nicht kaufen: Kostenlose Karten in diesem Format kannst du **aus dem Internet laden** (zum Beispiel die Freizeitkarte- oder OpenMTBMap-Karten deines Landes). Lege die geladene Datei in deinen **Kartenordner** – den Ordner, der in *Einstellungen → Allgemein → Kartenordner* steht (dort kannst du ihn ändern) – und sie erscheint im Kartenmenü. Oder benutze den Knopf **Karten** → *Karte hinzufügen …* und wähle die Datei dort aus, wo sie liegt.
+- **Karten im Garmin-Format:** Karten im Garmin-Format (`.img`-Dateien oder `.gmap`-Ordner) funktionieren ohne Internet, und das Programm kann damit sogar Routen planen. Du musst sie nicht kaufen: Kostenlose Karten in diesem Format kannst du **aus dem Internet laden** (zum Beispiel die Freizeitkarte- oder OpenMTBMap-Karten deines Landes). Lege die geladene Datei in deinen **Kartenordner** – den Ordner, der in *Einstellungen → Speicher → Kartenordner* steht (dort kannst du ihn ändern) – und sie erscheint im Kartenmenü. Oder benutze den Knopf **Karten** → *Karte hinzufügen …* und wähle die Datei dort aus, wo sie liegt.
 - **Luftbilder:** Der Knopf **Luftbild** zeigt Satellitenfotos. Ein Regler stellt ein, wie durchsichtig sie sind, sodass Straßen und Namen sichtbar bleiben.
 - **Offline-Nutzung:** Der Knopf **Karten** → *Gebiet für die Offline-Nutzung laden …* speichert eine kleine Region, damit du sie ohne Internet ansehen kannst (zum Beispiel in den Bergen).
 - **Dunkler Modus:** *Einstellungen → Allgemein → Darstellung* (oder <kbd>⌘</kbd><kbd>,</kbd>) schaltet zwischen hell, dunkel und „Wie das System“ um. Im dunklen Modus werden auch die Karten dunkel; das kannst du abschalten.
@@ -82,12 +82,12 @@ Rechtsklick auf die Karte → *Neuer Marker* (oder <kbd>⌘</kbd>-Klick). Gib ih
 ## Eine Route planen
 
 1. Klicke auf den Knopf **Route** (oder Rechtsklick auf die Karte → *Route hier beginnen*).
-2. Wähle, womit du unterwegs bist: Wandern, Joggen, Mountainbike, Tourenrad, Rennrad, Auto oder Motorrad.
+2. Wähle, womit du unterwegs bist: Wandern, Joggen, Mountainbike, Tourenrad, Rennrad, Motorrad oder Auto.
 3. Klicke auf die Karte, um Punkte hinzuzufügen. Das Programm findet den Weg dazwischen und zeigt Entfernung und Höhe.
 4. Ziehe Punkte, um die Route zu ändern. Punkte können Namen bekommen.
 5. Sichere sie. Eine lange Route lässt sich in Tagesetappen teilen (*Etappen …*).
 
-Mit Garmin-Karten wird die Route auf deinem Computer berechnet; bei Online-Karten fragt das Programm den kostenlosen Dienst brouter.de (die Punkte deiner Route werden dorthin gesendet).
+Mit Garmin-Karten wird die Route auf deinem Computer berechnet; bei Online-Karten fragt das Programm den kostenlosen Dienst brouter.de (die Punkte deiner Route werden dorthin gesendet). Hast du in *Einstellungen → Routing* eine Region geladen, berechnet das Programm die Route selbst auf deinem Computer, ohne Internet. Dort stellst du auch für jede Routenart ein, was sie bevorzugen soll (schnell, kurz oder beim Motorrad kurvig), welche Wegarten sie bevorzugen oder meiden soll und ob Fähren und Mautstraßen vermieden werden.
 
 ## Fotos auf der Karte
 

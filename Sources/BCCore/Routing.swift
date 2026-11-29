@@ -1,7 +1,7 @@
 import Foundation
 
 public enum RouteProfile: String, CaseIterable, Identifiable {
-    case hiking, jogging, mountainBike, touringBike, roadBike, car, motorcycle
+    case hiking, jogging, mountainBike, touringBike, roadBike, motorcycle, car
     public var id: String { rawValue }
     public var title: String {
         switch self { case .hiking: return "Hiking"; case .jogging: return "Jogging"; case .roadBike: return "Road Bike"

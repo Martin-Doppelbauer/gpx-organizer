@@ -4,11 +4,11 @@ import UniformTypeIdentifiers
 import BCCore
 
 enum FileSort: String, CaseIterable, Identifiable {
-    case name, icon, type, dateAsc, dateDesc
+    case name, icon, type, date
     var id: String { rawValue }
     var title: String {
-        switch self { case .name: return L("Name (alphabetical)"); case .icon: return L("Icon group, then name"); case .type: return L("Type")
-        case .dateAsc: return L("Date ascending"); case .dateDesc: return L("Date descending") }
+        switch self { case .name: return L("Name"); case .icon: return L("Kind"); case .type: return L("Sort: file type")
+        case .date: return L("Date") }
     }
     /// Waypoint files first, then all routes; each group sorted by the chosen criterion. GPX and FIT files are treated alike:
     /// names are compared without the extension, the "type" ignores the difference between the two, and dates are the time
@@ -54,10 +54,8 @@ enum FileSort: String, CaseIterable, Identifiable {
                 let a = Self.typeKey($0), b = Self.typeKey($1)
                 return a != b ? a < b : Self.byName($0, $1)
             }
-        case .dateAsc:
+        case .date:      // oldest first; "Reverse Order" gives newest first
             return n.sorted { let a = date($0), b = date($1); return a != b ? a < b : Self.byName($0, $1) }
-        case .dateDesc:
-            return n.sorted { let a = date($0), b = date($1); return a != b ? a > b : Self.byName($0, $1) }
         }
     }
 }
@@ -65,6 +63,7 @@ enum FileSort: String, CaseIterable, Identifiable {
 extension Notification.Name {
     static let fileKeySelect = Notification.Name("fileKeySelect")
     static let fileSelectAll = Notification.Name("fileSelectAll")
+    static let fileDeselectAll = Notification.Name("fileDeselectAll")
 }
 
 /// Scrolls the file list so that the row of `id` is at the very top (as far as the list allows).
@@ -103,6 +102,15 @@ enum FileKeys {
 }
 
 /// Left column: folder structure on top, files of the selected folder below, movable divider between them.
+extension View {
+    /// The grey bars of the sidebar end like the lists next to them: a few white pixels at the right edge (where the scroll bars sit),
+    /// so that the edge to the map is the same from top to bottom.
+    func sidebarBar() -> some View {
+        self.padding(.trailing, 3)
+            .overlay(alignment: .trailing) { Color(nsColor: .textBackgroundColor).frame(width: 3) }       // the strip takes the height of the bar
+    }
+}
+
 struct SidebarView: View, Equatable {
     let tree: FolderNode?
     let displayedFolder: String?
@@ -129,7 +137,7 @@ struct SidebarView: View, Equatable {
                     .frame(minHeight: 130, idealHeight: 340)
             }
             Divider()
-            RouteListFooter().environmentObject(model)
+            RouteListFooter().environmentObject(model).sidebarBar()
         }
     }
 
@@ -139,11 +147,12 @@ struct SidebarView: View, Equatable {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "folder.fill.badge.gearshape").foregroundStyle(.blue)
-                Text("Folders").font(.system(size: 12, weight: .semibold))
+                Text("Folders").font(.system(size: 13, weight: .semibold))
                 Spacer()
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(Color.blue.opacity(0.10))
+            .sidebarBar()
             Divider()
             if let tree {
                 FolderOutlineView(tree: tree, displayedFolder: displayedFolder, renamingID: renamingID, fileRevision: fileRevision, model: model)
@@ -153,6 +162,7 @@ struct SidebarView: View, Equatable {
             Divider()
             SidebarFooter(chooseFolder: chooseFolder).environmentObject(model)
                 .background(Color.blue.opacity(0.06))
+                .sidebarBar()
         }
     }
 
@@ -166,8 +176,8 @@ struct SidebarView: View, Equatable {
     private var filePane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Text(model.searchQuery.isEmpty ? folderTitle : L("Search results")).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                Text("\(files.count)").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                Text(model.searchQuery.isEmpty ? folderTitle : L("Search results")).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                Text("\(files.count)").font(.system(size: 13)).monospacedDigit().foregroundStyle(.secondary)
                 Spacer()
                 Menu {
                     Picker("Sort by", selection: Binding(get: { sort }, set: { model.fileSort = $0 })) {
@@ -177,23 +187,28 @@ struct SidebarView: View, Equatable {
                     Divider()
                     Toggle("Reverse Order", isOn: Binding(get: { model.fileSortReversed }, set: { model.fileSortReversed = $0 }))
                 } label: {
-                    Label(sort.title + (model.fileSortReversed ? " ↑" : ""), systemImage: "arrow.up.arrow.down").font(.caption)
+                    Text(sort.title + (model.fileSortReversed ? " ↑" : "")).font(.system(size: 13))
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("Sort files: name, type, date ascending, date descending")
+                .menuStyle(.button).controlSize(.regular).menuIndicator(.hidden).fixedSize()
+                .help("Sort files: name, type, date (reversible)")
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(Color.secondary.opacity(0.12))
+            .sidebarBar()
+            SubfoldersToggle().environmentObject(model)
+                .background(Color.secondary.opacity(0.06))
+                .sidebarBar()
             HStack(spacing: 4) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.caption)
-                TextField("Search all folders", text: $search.text).textFieldStyle(.plain).font(.callout)
-                    .help("Searches file names, folders, track type, track names, waypoint names and symbols in all folders")
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 13))
+                TextField("Search this folder", text: $search.text).textFieldStyle(.plain).font(.system(size: 13))
+                    .help("Searches file names, folders, track type, track names, waypoint names and symbols in this folder (and its subfolders when they are shown)")
                 if !search.text.isEmpty {
                     Button { search.text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
             .background(Color.secondary.opacity(0.06))
+            .sidebarBar()
             .onChange(of: search.text) { text in
                 let q = text
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { if q == search.text { model.setSearch(q) } }

@@ -11,5 +11,6 @@ let package = Package(
                           // the app still runs on macOS 14
                           linkerSettings: [.unsafeFlags(["-Xlinker", "-platform_version", "-Xlinker", "macos", "-Xlinker", "14.0", "-Xlinker", "26.0"])]),
         .executableTarget(name: "bcprobe", dependencies: ["BCCore"], path: "Sources/bcprobe"),
+        .executableTarget(name: "osmprobe", dependencies: ["BCCore"], path: "Sources/osmprobe"),
     ]
 )

@@ -105,7 +105,7 @@ extension AppModel {
         func moved<T>(_ d: inout [String: T]) {
             for (k, v) in d where k == old || k.hasPrefix(old + "/") { d[k] = nil; d[new + k.dropFirst(old.count)] = v }
         }
-        moved(&trackKinds); moved(&trackStart); moved(&fileIconColors); moved(&waypointIcons); moved(&waypointRank); moved(&waypointColors)
+        moved(&trackKinds); moved(&trackStart); moved(&trackDistance); moved(&fileIconColors); moved(&waypointIcons); moved(&waypointRank); moved(&waypointColors)
     }
 
     func commitRename(_ id: String, text: String) {
@@ -124,7 +124,7 @@ extension AppModel {
             let a = NSAlert(); a.messageText = L("The name must not contain “/” or “:”."); a.runModal(); return
         }
         let new = old.deletingLastPathComponent().appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: new.path) {
+        if FileManager.default.fileExists(atPath: new.path), !AppModel.sameItem(old, new) {       // only upper/lower case changed: allowed
             let a = NSAlert(); a.messageText = L("“%@” already exists in this folder.", "\(name)")
             a.informativeText = L("Choose a different name."); a.runModal(); return
         }
@@ -136,7 +136,7 @@ extension AppModel {
         if new.pathExtension.lowercased() == "gpx", let data = try? Data(contentsOf: new), let text = String(data: data, encoding: .utf8),
            let patched = GPXIconTag.renameInside(text, to: new.deletingPathExtension().lastPathComponent), patched != text {
             let date = (try? FileManager.default.attributesOfItem(atPath: new.path)[.modificationDate]) as? Date
-            if (try? patched.write(to: new, atomically: true, encoding: .utf8)) != nil, let date {
+            if (try? patched.writeKeepingMetadata(to: new)) != nil, let date {
                 try? FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: new.path)
             }
         }

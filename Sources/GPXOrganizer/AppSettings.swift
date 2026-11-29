@@ -28,7 +28,12 @@ enum AppSettings {
     static func prepareMapsFolder(_ root: URL) {
         let fm = FileManager.default
         let online = root.appendingPathComponent(onlineFolderName, isDirectory: true)
-        for s in onlineSourceFolders { try? fm.createDirectory(at: online.appendingPathComponent(s), withIntermediateDirectories: true) }
+        for s in onlineSourceFolders {
+            let dir = online.appendingPathComponent(s)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let marker = dir.appendingPathComponent(TileCache.markerName)
+            if !fm.fileExists(atPath: marker.path) { fm.createFile(atPath: marker.path, contents: Data()) }
+        }
         let readme = root.appendingPathComponent("README.txt")
         if !fm.fileExists(atPath: readme.path) {
             let text = """

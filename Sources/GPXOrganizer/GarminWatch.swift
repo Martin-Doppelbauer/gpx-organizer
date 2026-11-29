@@ -8,10 +8,10 @@ import BCCore
 // Newer Garmin watches do not show up as a drive but speak MTP ("Media Transfer Protocol"), which macOS cannot mount.
 // This is a small MTP client on top of IOUSBHost. The watch is only READ: nothing on it is changed or deleted.
 
-private func le16(_ d: Data, _ o: Int) -> Int { Int(d[d.startIndex + o]) | Int(d[d.startIndex + o + 1]) << 8 }
-private func le32(_ d: Data, _ o: Int) -> Int {
-    Int(d[d.startIndex + o]) | Int(d[d.startIndex + o + 1]) << 8 | Int(d[d.startIndex + o + 2]) << 16 | Int(d[d.startIndex + o + 3]) << 24
-}
+// what the watch sends is read with bounds: a short or garbled answer gives 0, it never reads beyond the data
+private func byte(_ d: Data, _ o: Int) -> Int { o >= 0 && o < d.count ? Int(d[d.startIndex + o]) : 0 }
+private func le16(_ d: Data, _ o: Int) -> Int { byte(d, o) | byte(d, o + 1) << 8 }
+private func le32(_ d: Data, _ o: Int) -> Int { le16(d, o) | le16(d, o + 2) << 16 }
 private func put16(_ v: Int) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8 & 255)] }
 private func put32(_ v: Int) -> [UInt8] { [UInt8(v & 255), UInt8(v >> 8 & 255), UInt8(v >> 16 & 255), UInt8(v >> 24 & 255)] }
 
@@ -43,6 +43,17 @@ final class MTPClient {
     private var bout: IOUSBHostPipe?
     private var tid = 0
 
+    /// All work on the USB connection of the watch (reading, sending, closing) runs one after the other on this queue: a second
+    /// session opened while the first is still open would never be answered by the watch.
+    static let usbQueue = DispatchQueue(label: "garmin.usb", qos: .userInitiated)
+
+    /// "Another program uses the device": the system's code is a negative number as Int32 (0xE00002C5) and a large positive one as UInt32;
+    /// both spellings are accepted (converting the negative number to an unsigned type would stop the program).
+    static func isExclusiveAccess(_ error: Error) -> Bool {
+        let c = (error as NSError).code
+        return c == Int(Int32(bitPattern: UInt32(bitPattern: kIOReturnExclusiveAccess))) || c == Int(UInt32(bitPattern: kIOReturnExclusiveAccess))
+    }
+
     /// Is a Garmin device (that is not a drive) connected?
     static func devicePresent() -> Bool {
         let m = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
@@ -68,7 +79,8 @@ final class MTPClient {
             dev = d
             try d.__configure(withValue: 1, matchInterfaces: true)
         } catch {
-            if (error as NSError).code == Int(bitPattern: UInt(kIOReturnExclusiveAccess)) || (error as NSError).code == Int(kIOReturnExclusiveAccess) { throw MTPError.busy }
+            dev?.destroy(); dev = nil
+            if Self.isExclusiveAccess(error) { throw MTPError.busy }
             throw MTPError.failed(L("The watch could not be opened: %@", "\(error.localizedDescription)"))
         }
         // the interface appears a moment after the configuration
@@ -90,7 +102,8 @@ final class MTPClient {
             bin = try i.copyPipe(withAddress: 0x81)
             bout = try i.copyPipe(withAddress: 0x03)
         } catch {
-            if (error as NSError).code == Int(bitPattern: UInt(kIOReturnExclusiveAccess)) || (error as NSError).code == Int(kIOReturnExclusiveAccess) { throw MTPError.busy }
+            intf?.destroy(); dev?.destroy(); intf = nil; dev = nil
+            if Self.isExclusiveAccess(error) { throw MTPError.busy }
             throw MTPError.failed(L("The transfer interface of the watch could not be opened: %@", "\(error.localizedDescription)"))
         }
     }
@@ -105,7 +118,16 @@ final class MTPClient {
         guard let bout else { throw MTPError.failed("not connected") }
         let d = NSMutableData(bytes: bytes, length: bytes.count)
         var n = 0
-        try bout.__sendIORequest(with: d, bytesTransferred: &n, completionTimeout: 15)
+        do { try bout.__sendIORequest(with: d, bytesTransferred: &n, completionTimeout: 15) }
+        catch {
+            // a stalled pipe (the device refused the last transfer) is cleared and the transfer tried once more
+            try? bout.clearStall()
+            n = 0
+            do { try bout.__sendIORequest(with: d, bytesTransferred: &n, completionTimeout: 15) }
+            catch let e2 as NSError {
+                throw MTPError.failed(L("Sending to the device failed: %@ (%@ %@, %@ bytes).", "\(e2.localizedDescription)", "\(e2.domain)", "\(e2.code)", "\(bytes.count)"))
+            }
+        }
     }
 
     private func read(_ size: Int) throws -> Data {
@@ -125,11 +147,14 @@ final class MTPClient {
         var payload = Data()
         func next() throws -> Data { var b = Data(); while b.isEmpty { b = try read(256 * 1024) }; return b }     // a zero-length packet may come first
         var buf = try next()
+        var stale = 0
         while true {
             guard buf.count >= 12 else { throw MTPError.failed(L("Unexpected answer from the watch (%@ bytes).", "\(buf.count)")) }
             let len = le32(buf, 0), type = le16(buf, 4), rc = le16(buf, 6)
+            // an answer to an earlier request (left over from a transfer that was interrupted) is dropped
+            if le32(buf, 8) != tid, stale < 8 { stale += 1; buf = try next(); continue }
             if type == 2 {
-                payload.append(buf.subdata(in: (buf.startIndex + 12)..<(buf.startIndex + min(buf.count, len == 0xFFFF_FFFF ? buf.count : len))))
+                payload.append(buf.subdata(in: (buf.startIndex + 12)..<(buf.startIndex + max(12, min(buf.count, len == 0xFFFF_FFFF ? buf.count : len)))))
                 var total = buf.count
                 while len != 0xFFFF_FFFF, total < len {
                     let more = try read(256 * 1024)
@@ -146,14 +171,19 @@ final class MTPClient {
     }
 
     func openSession() throws {
-        let r = try transact(0x1002, [1])
+        var r = try transact(0x1002, [1])
+        if r.code != 0x2001 && r.code != 0x201E {
+            // a session left open by an interrupted transfer: close it and ask again once
+            _ = try? transact(0x1003, [1])
+            r = try transact(0x1002, [1])
+        }
         if r.code != 0x2001 && r.code != 0x201E { throw MTPError.failed(L("The watch refused the session (code %@).", "\(String(r.code, radix: 16))")) }   // OK or SessionAlreadyOpen
     }
 
     func storageIDs() throws -> [Int] {
         let d = try transact(0x1004).data
         guard d.count >= 4 else { return [] }
-        return (0..<le32(d, 0)).map { le32(d, 4 + $0 * 4) }
+        return (0..<min(le32(d, 0), (d.count - 4) / 4)).map { le32(d, 4 + $0 * 4) }
     }
 
     struct Entry { let handle: Int; let name: String; let isFolder: Bool; let size: Int }
@@ -172,7 +202,7 @@ final class MTPClient {
     func children(storage: Int, parent: Int, progress: ((Int, Int) -> Void)? = nil) throws -> [Entry] {
         let kids = try transact(0x1007, [storage, 0, parent]).data
         guard kids.count >= 4 else { return [] }
-        let c = le32(kids, 0)
+        let c = min(le32(kids, 0), (kids.count - 4) / 4)
         var out: [Entry] = []
         for i in 0..<c {
             let h = le32(kids, 4 + i * 4)
@@ -217,22 +247,22 @@ final class MTPClient {
         var cmd = put32(12 + params.count * 4) + put16(1) + put16(code) + put32(tid)
         for p in params { cmd += put32(p) }
         try write(cmd)
-        var all = Data(put32(12 + payload.count) + put16(2) + put16(code) + put32(tid))
-        all.append(payload)
+        // the header of the data container goes out on its own, then the contents: Garmin devices do not answer when both come in one transfer
+        try write(put32(12 + payload.count) + put16(2) + put16(code) + put32(tid))
         var off = 0
-        while off < all.count {
-            let n = min(64 * 1024, all.count - off)
-            try write([UInt8](all.subdata(in: (all.startIndex + off)..<(all.startIndex + off + n))))
+        while off < payload.count {
+            let n = min(64 * 1024, payload.count - off)
+            try write([UInt8](payload.subdata(in: (payload.startIndex + off)..<(payload.startIndex + off + n))))
             off += n
         }
-        if (12 + payload.count) % 512 == 0 { try write([]) }        // a transfer that ends exactly on a packet boundary needs an empty packet
+        if payload.count > 0, payload.count % 512 == 0 { try write([]) }       // a transfer that ends exactly on a packet boundary needs an empty packet
         let b = try readResponse()
         return b
     }
 
     private func readResponse() throws -> Int {
         var buf = Data()
-        while buf.isEmpty { buf = try read(64 * 1024) }
+        while buf.isEmpty { buf = try read(256 * 1024) }
         guard buf.count >= 12 else { throw MTPError.failed(L("Unexpected answer from the device.")) }
         // (a response to a send has no data phase)
         return le16(buf, 6)
@@ -278,7 +308,7 @@ final class WatchSession: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var files: [WatchFile] = []
     @Published var volume: GarminVolume?            // device that shows up as a drive (Edge …)
-    private let queue = DispatchQueue(label: "garmin.usb", qos: .userInitiated)
+    private let queue = MTPClient.usbQueue
     private var client: MTPClient?
     private var storage = 0
 
@@ -338,9 +368,7 @@ final class WatchSession: ObservableObject {
     }
 
     func close() {
-        let c = client
-        client = nil
-        queue.async { c?.close() }
+        queue.async { [self] in client?.close(); client = nil }          // on the USB queue: after a connection still being made
     }
 }
 
@@ -391,6 +419,7 @@ struct GarminImportSheet: View {
         .padding(18)
         .frame(width: 640, height: session.phase == .ready ? 560 : 240)
         .task { await start() }
+        .onDisappear { session.close() }              // the dialog was closed or changed to "send": the watch is released
     }
 
     private var workingText: String { if case .working(let t) = session.phase { return t }; return L("Looking for the device …") }
@@ -473,9 +502,13 @@ struct GarminImportSheet: View {
             state.status = L("Downloading %@ of %@: %@", "\(done + failed + 1)", "\(todo.count)", "\(f.name)")
             do {
                 let data = try await session.fetch(f)
-                var url = target.appendingPathComponent(f.name)
+                // the name comes from the watch: it must stay a plain file name inside the target folder
+                var safe = f.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+                while safe.hasPrefix(".") { safe.removeFirst() }
+                if safe.isEmpty { safe = "Activity \(f.id).fit" }
+                var url = target.appendingPathComponent(safe)
                 var n = 2
-                while FileManager.default.fileExists(atPath: url.path) { url = target.appendingPathComponent((f.name as NSString).deletingPathExtension + " \(n).fit"); n += 1 }
+                while FileManager.default.fileExists(atPath: url.path) { url = target.appendingPathComponent((safe as NSString).deletingPathExtension + " \(n).fit"); n += 1 }
                 try data.write(to: url, options: .atomic)
                 if let d = f.start { try? FileManager.default.setAttributes([.modificationDate: d, .creationDate: d], ofItemAtPath: url.path) }
                 state.onDisk.insert(f.name.lowercased()); state.chosen.remove(f.id)
