@@ -79,7 +79,7 @@ enum AppSettings {
             p.message = L("Choose the folder for your maps (an existing Garmin maps folder works too)")
             p.prompt = L("Use This Folder")
             p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
-            if p.runModal() == .OK, let u = p.url { folder = u }
+            if p.runRemembering() == .OK, let u = p.url { folder = u }
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         prepareMapsFolder(folder)

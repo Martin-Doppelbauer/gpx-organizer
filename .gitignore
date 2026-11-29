@@ -2,3 +2,5 @@
 dist/
 .DS_Store
 *.xcuserstate
+.build-appstore/
+App Store/

@@ -6,6 +6,8 @@ GPX Organizer est une app macOS native pour **afficher et organiser un grand nom
 Votre arborescence de dossiers est la base de données : l’app reproduit les dossiers à gauche, affiche sur la carte les traces du dossier sélectionné
 et vous permet de trier, déplacer, fusionner, renommer et ranger les fichiers.
 
+**Pour commencer :** choisissez d’abord le dossier de vos itinéraires sur le disque local avec le bouton **Dossier …** (sous l’arborescence des dossiers). Tous ses sous-dossiers avec les itinéraires apparaissent ensuite dans l’arborescence ; le programme se souvient de ce choix.
+
 **Les cartes en ligne sont affichées par défaut.** Des cartes locales open source au format Garmin (`.gmap` / `.img`) peuvent être sélectionnées en plus.
 
 ## Fonctions
@@ -105,7 +107,7 @@ et vous permet de trier, déplacer, fusionner, renommer et ranger les fichiers.
 - *Fichier → Se connecter à Garmin …* (ou l’icône câble à gauche du choix de la carte dans la barre d’outils) (onglet *Importer depuis l’appareil*) lit les fichiers d’activité (FIT) directement depuis un appareil connecté en USB, sans Garmin Connect. Les compteurs vélo (Edge) apparaissent comme un volume nommé GARMIN et sont lus dans
   `Garmin/Activities`. Les montres récentes n’apparaissent pas comme un volume (elles utilisent MTP) ; l’app parle elle-même MTP. La liste montre toutes les activités de l’appareil avec la date, l’heure et la taille et marque celles dont le nom de fichier n’est pas encore
   trouvé dans vos dossiers ; celles qui sont marquées sont téléchargées dans le dossier « Garmin » du dossier principal (année sélectionnable). L’appareil est seulement lu. Utilisez un câble de données USB ; si un autre programme retient l’appareil
-  (par ex. Android File Transfer ou Garmin Express), la fenêtre le signale et propose de le quitter. Les fichiers FIT contiennent la fréquence cardiaque, la cadence et la puissance.
+  (par ex. Android File Transfer ou Garmin Express), la fenêtre le signale et propose de le quitter. La connexion à une montre demande parfois un peu de temps et plusieurs essais (*Chercher à nouveau*). Quittez avant de vous connecter tous les autres programmes qui accèdent à l’appareil et qui peuvent même démarrer tout seuls au branchement, par exemple Android File Transfer ou Garmin Express. Les fichiers FIT contiennent la fréquence cardiaque, la cadence et la puissance.
 - L’onglet *Envoyer vers l’appareil* (aussi depuis le menu contextuel de la liste des fichiers) place les traces et itinéraires marqués sur l’appareil pour les parcourir plus tard. Tout format pris en charge est converti en GPX – comme trace (l’appareil
   l’affiche comme un parcours à suivre) ou comme itinéraire (pour les propres instructions de virage de l’appareil) – et copié dans `Garmin/NewFiles` ; l’appareil prend en compte les nouveaux parcours quand il est débranché. Pour un volume, la
   fenêtre peut ensuite éjecter l’appareil. Rien n’est modifié ni supprimé sur l’appareil, et vos propres fichiers restent tels quels. Sur un Edge, choisissez le mode « Garmin » (stockage de masse) si l’appareil le demande.
@@ -171,7 +173,8 @@ Données cartographiques et services :
 
 ## Licence
 
-GPX Organizer est un logiciel libre, sous licence **GNU General Public License v3.0 ou ultérieure**. Voir [LICENSE](LICENSE).
+GPX Organizer est un logiciel open source, sous **licence MIT**. Voir [LICENSE](LICENSE).
+Les versions publiées jusqu’ici sur GitHub (jusqu’à la 1.1.0) l’ont été sous la GNU General Public License v3 ; la licence MIT s’applique à partir de la version qui contient cette note.
 Copyright © 2026 Martin Doppelbauer.
 
 GPX Organizer est un projet indépendant, ni affilié à Garmin Ltd. ni approuvé par cette société.

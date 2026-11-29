@@ -321,7 +321,7 @@ extension AppModel {
         p.prompt = L("Save Here")
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         if let dir = displayedFolder { p.directoryURL = URL(fileURLWithPath: dir) }
-        guard p.runModal() == .OK, let folder = p.url else { return }
+        guard p.runRemembering() == .OK, let folder = p.url else { return }
         let fm = FileManager.default
         var last: URL?
         for s in d.stages where s.endIndex >= s.startIndex && s.endIndex < d.points.count {

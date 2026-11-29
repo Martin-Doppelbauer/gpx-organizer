@@ -14,7 +14,7 @@ L’idée la plus importante : **vos dossiers sont la base de données.** Ce que
 
 ## Le premier démarrage
 
-- Au premier démarrage, le programme affiche le dossier *Documents*. Choisissez le dossier qui contient vos itinéraires : cliquez sur **Dossier …** (sous l’arborescence des dossiers) et sélectionnez-le. Le programme s’en souvient.
+- Au premier démarrage, le programme affiche le dossier *Documents*. Choisissez le dossier qui contient vos itinéraires : cliquez sur **Dossier …** (sous l’arborescence des dossiers) et sélectionnez-le. Tous ses sous-dossiers avec vos itinéraires apparaissent ensuite dans l’arborescence. Le programme s’en souvient.
 - Les cartes en ligne s’affichent immédiatement, il suffit d’une connexion Internet. Rien n’est à installer ni à télécharger.
 - Si macOS demande si le programme peut accéder à un dossier (par exemple *Documents* ou un disque externe), cliquez sur **Autoriser**. Le programme en a besoin pour voir vos fichiers.
 
@@ -110,6 +110,8 @@ Connectez l’appareil avec un **câble de données USB** (un câble de charge s
 - Cliquez sur **Envoyer**. Les fichiers sont copiés sur l’appareil. Débranchez-le (ou laissez le programme l’éjecter) et les nouveaux parcours apparaissent sur l’appareil.
 
 Si l’appareil n’est pas trouvé : vérifiez le câble, réveillez l’appareil, sur un compteur vélo choisissez le mode USB *Garmin* / *Stockage de masse* s’il le demande, et quittez les programmes comme Garmin Express qui l’utilisent peut-être.
+
+La connexion à une montre demande parfois un peu de temps et plusieurs essais (*Chercher à nouveau*). Avant de vous connecter, quittez tous les autres programmes qui accèdent à l’appareil et qui peuvent même démarrer tout seuls au branchement, par exemple Android File Transfer ou Garmin Express.
 
 ## Komoot
 

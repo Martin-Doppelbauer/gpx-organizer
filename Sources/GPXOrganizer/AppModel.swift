@@ -353,7 +353,7 @@ final class AppModel: ObservableObject {
         panel.message = L("Choose a Garmin map (.img, e.g. gmapsupp.img) or a folder containing such files")
         panel.canChooseFiles = true; panel.canChooseDirectories = true; panel.allowsMultipleSelection = true
         panel.prompt = L("Add")
-        guard panel.runModal() == .OK else { return }
+        guard panel.runRemembering() == .OK else { return }
         var found: [String] = []
         for u in panel.urls {
             var isDir: ObjCBool = false

@@ -14,7 +14,7 @@ Der wichtigste Gedanke: **Deine Ordner sind die Datenbank.** Was du in der linke
 
 ## Der erste Start
 
-- Beim ersten Start zeigt das Programm den Ordner *Dokumente*. Wähle den Ordner mit deinen Routen: Klicke auf **Ordner …** (unter dem Ordnerbaum) und wähle ihn aus. Das Programm merkt ihn sich.
+- Beim ersten Start zeigt das Programm den Ordner *Dokumente*. Wähle den Ordner mit deinen Routen: Klicke auf **Ordner …** (unter dem Ordnerbaum) und wähle ihn aus. Danach erscheinen alle Unterordner mit deinen Routen im Ordnerbaum. Das Programm merkt ihn sich.
 - Online-Karten werden sofort angezeigt, du brauchst nur eine Internetverbindung. Es muss nichts installiert oder heruntergeladen werden.
 - Wenn macOS fragt, ob das Programm auf einen Ordner zugreifen darf (zum Beispiel *Dokumente* oder eine externe Platte), klicke auf **Erlauben**. Das Programm braucht das, um deine Dateien zu sehen.
 
@@ -110,6 +110,8 @@ Verbinde das Gerät mit einem **USB-Datenkabel** (ein reines Ladekabel funktioni
 - Klicke auf **Senden**. Die Dateien werden auf das Gerät kopiert. Ziehe es ab (oder lass das Programm es auswerfen), und die neuen Strecken erscheinen auf dem Gerät.
 
 Wird das Gerät nicht gefunden: Prüfe das Kabel, wecke das Gerät auf, wähle bei einem Fahrradcomputer den USB-Modus *Garmin* / *Massenspeicher*, falls er danach fragt, und beende Programme wie Garmin Express, die es eventuell benutzen.
+
+Die Verbindung zu einer Uhr braucht manchmal etwas Zeit und mehrere Versuche (*Erneut suchen*). Beende vor dem Verbinden alle anderen Programme, die auf das Gerät zugreifen und eventuell sogar von selbst starten, wenn es angeschlossen wird, zum Beispiel Android File Transfer oder Garmin Express.
 
 ## Komoot
 

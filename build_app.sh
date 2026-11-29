@@ -1,13 +1,21 @@
 #!/bin/zsh
 # Builds GPX Organizer.app (Apple Silicon, ad-hoc signed) into ./dist
+# With APPSTORE=1 (see appstore.sh) the Mac App Store variant: App Sandbox, compiled with -DAPPSTORE, into ./dist/appstore
 set -e
 cd "$(dirname "$0")"
+if [[ -n "${APPSTORE:-}" ]]; then
+  OUT="dist/appstore"; SWIFTFLAGS=(-Xswiftc -DAPPSTORE --scratch-path .build-appstore)
+  BUNDLE_ID="${BUNDLE_ID:-org.gpxorganizer.GPXOrganizer}"
+else
+  OUT="dist"; SWIFTFLAGS=()
+  BUNDLE_ID="org.gpxorganizer.GPXOrganizer"
+fi
 VERSION="$(cat VERSION 2>/dev/null || echo 0.1.0)"
-swift build -c release --arch arm64
-APP="dist/GPX Organizer.app"
+swift build -c release --arch arm64 $SWIFTFLAGS
+APP="$OUT/GPX Organizer.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$(swift build -c release --arch arm64 --show-bin-path)/GPXOrganizer" "$APP/Contents/MacOS/GPXOrganizer"
+cp "$(swift build -c release --arch arm64 $SWIFTFLAGS --show-bin-path)/GPXOrganizer" "$APP/Contents/MacOS/GPXOrganizer"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 # texts per language: Resources/Localization/<language>.lproj/ (Localizable.strings, and README.md / UserGuide.md in that language)
@@ -30,7 +38,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
  <key>CFBundleLocalizations</key><array>$LOCALIZATIONS</array>
  <key>CFBundleName</key><string>GPX Organizer</string>
  <key>CFBundleDisplayName</key><string>GPX Organizer</string>
- <key>CFBundleIdentifier</key><string>org.gpxorganizer.GPXOrganizer</string>
+ <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
  <key>CFBundleIconFile</key><string>AppIcon</string>
  <key>CFBundleExecutable</key><string>GPXOrganizer</string>
  <key>CFBundlePackageType</key><string>APPL</string>
@@ -38,6 +46,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
  <key>CFBundleVersion</key><string>$VERSION</string>
  <key>NSHumanReadableCopyright</key><string>© 2026 Martin Doppelbauer</string>
  <key>LSApplicationCategoryType</key><string>public.app-category.navigation</string>
+ <key>ITSAppUsesNonExemptEncryption</key><false/>
  <key>LSMinimumSystemVersion</key><string>14.0</string>
  <key>NSHighResolutionCapable</key><true/>
  <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -49,7 +58,19 @@ PLIST
 # A fixed signing identity (when the Developer ID certificate is in the keychain) keeps the keychain entries of the program readable
 # across builds; an ad-hoc signature changes with every build, and macOS then asks for the keychain password again each time.
 ID="${SIGN_ID:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -1)}"
-codesign --force --deep --sign "${ID:--}" "$APP"
+if [[ -n "${APPSTORE:-}" ]]; then
+  # Mac App Store: App Sandbox. With a provisioning profile (PROFILE) and the team (TEAM_ID) the signature carries the identifiers that the
+  # store needs; without them the app is only signed for a local sandbox test.
+  ENT="$OUT/GPXOrganizer.entitlements"
+  cp GPXOrganizer.entitlements "$ENT"
+  if [[ -n "${PROFILE:-}" && -n "${TEAM_ID:-}" ]]; then
+    cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+    /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM_ID.$BUNDLE_ID" -c "Add :com.apple.developer.team-identifier string $TEAM_ID" "$ENT"
+  fi
+  codesign --force --sign "${APP_SIGN:-${ID:--}}" --entitlements "$ENT" "$APP"
+else
+  codesign --force --deep --sign "${ID:--}" "$APP"
+fi
 # make Finder / Launch Services pick up the (new) icon instead of a cached generic one
 touch "$APP/Contents/Resources/AppIcon.icns" "$APP/Contents/Info.plist" "$APP"
 LSR=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister

@@ -225,7 +225,7 @@ struct SidebarView: View, Equatable {
         p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
         p.directoryURL = model.rootURL
         p.prompt = L("Choose")
-        if p.runModal() == .OK, let u = p.url { model.chooseRoot(u) }
+        if p.runRemembering() == .OK, let u = p.url { model.chooseRoot(u) }
     }
 }
 

@@ -6,6 +6,8 @@ GPX Organizer is a native macOS app for **viewing and organizing a large number 
 Your folder structure is the database: the app mirrors the folders on the left, shows the tracks of the selected folder
 on the map, and lets you sort, move, merge, rename and tidy the files.
 
+**Getting started:** first choose the folder with your routes on the local disk with the button **Folder …** (below the folder tree). Then all its sub-folders with the routes appear in the tree; the program remembers the choice.
+
 **Online maps are shown by default.** Local open-source maps in Garmin format (`.gmap` / `.img`) can be selected in addition.
 
 ## Features
@@ -105,7 +107,7 @@ on the map, and lets you sort, move, merge, rename and tidy the files.
 - *File → Connect to Garmin …* (or the cable icon left of the map choice in the toolbar) (tab *Import from Device*) reads the activity files (FIT) directly from a device connected by USB, without Garmin Connect. Bike computers (Edge) appear as a drive named GARMIN and are read from
   `Garmin/Activities`. Newer watches do not appear as a drive (they use MTP); the app speaks MTP itself. The list shows all activities on the device with date, time and size and marks those whose file name is not yet
   found in your folders; the marked ones are downloaded into the folder "Garmin" in the root folder (year selectable). The device is only read. Use a USB data cable; if another program holds the device
-  (e.g. Android File Transfer or Garmin Express), the dialog says so and offers to quit it. The FIT files contain heart rate, cadence and power.
+  (e.g. Android File Transfer or Garmin Express), the dialog says so and offers to quit it. The connection to a watch sometimes takes a little time and several attempts (*Look Again*). Quit all other programs that may reach for the device, and that may even start by themselves when it is plugged in, before you connect: for example Android File Transfer or Garmin Express. The FIT files contain heart rate, cadence and power.
 - The tab *Send to Device* (also from the file list's context menu) puts the marked tracks and routes on the device to ride them later. Any supported format is converted to GPX – as a track (the device
   shows it as a course to follow) or as a route (for the device's own turn instructions) – and copied to `Garmin/NewFiles`; the device takes the new courses over when it is unplugged. For a drive the
   dialog can eject the device afterwards. Nothing on the device is changed or deleted, and your own files stay as they are. On an Edge, choose the "Garmin" (mass storage) mode if the device asks.
@@ -171,7 +173,8 @@ Map data and services:
 
 ## License
 
-GPX Organizer is free software, licensed under the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE).
+GPX Organizer is open source software, licensed under the **MIT License**. See [LICENSE](LICENSE).
+Versions up to and including 1.1.0 that were published on GitHub as releases were published under the GNU General Public License v3; the MIT License applies from the version that carries this note.
 Copyright © 2026 Martin Doppelbauer.
 
 GPX Organizer is an independent project and is not affiliated with or endorsed by Garmin Ltd.

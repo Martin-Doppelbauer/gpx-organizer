@@ -1,6 +1,9 @@
 import SwiftUI
 import AppKit
 import BCCore
+#if APPSTORE
+import DiskArbitration
+#endif
 
 // Garmin devices that show up as a drive (Edge bike computers and many older devices): activities are read from the
 // folder Garmin/Activities, new courses are copied to Garmin/NewFiles (the device takes them over when it is unplugged).
@@ -53,8 +56,44 @@ struct GarminVolume: Identifiable, Hashable {
         return d.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    #if APPSTORE
+    /// SANDBOX: a drive can only be read after the user has chosen it in an Open dialog. When a Garmin device is connected and a drive that
+    /// cannot be read yet is mounted, this asks once per drive (and run) for it; the choice is remembered.
+    nonisolated(unsafe) private static var asked = Set<String>()
+    /// Is this drive the one of a Garmin device? By its name, or by the maker the drive reports (DiskArbitration).
+    private static func isGarminDrive(_ v: URL) -> Bool {
+        if v.lastPathComponent.lowercased().contains("garmin") { return true }
+        guard let session = DASessionCreate(nil), let disk = DADiskCreateFromVolumePath(nil, session, v as CFURL),
+              let d = DADiskCopyDescription(disk) as? [String: Any] else { return false }
+        let text = [kDADiskDescriptionDeviceVendorKey, kDADiskDescriptionDeviceModelKey, kDADiskDescriptionMediaNameKey]
+            .compactMap { d[$0 as String] as? String }.joined(separator: " ").lowercased()
+        return text.contains("garmin")
+    }
+
+    private static func ensureAccess() {
+        let fm = FileManager.default
+        guard Thread.isMainThread, MTPClient.devicePresent() else { return }
+        let vols = (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: "/Volumes"), includingPropertiesForKeys: [.volumeIsRootFileSystemKey], options: [.skipsHiddenFiles])) ?? []
+        for v in vols {
+            if (try? v.resourceValues(forKeys: [.volumeIsRootFileSystemKey]).volumeIsRootFileSystem) == true { continue }
+            if (try? fm.contentsOfDirectory(atPath: v.path)) != nil { continue }          // readable already
+            guard isGarminDrive(v), asked.insert(v.path).inserted else { continue }          // only the drive of the Garmin device, not every external disk
+            let p = NSOpenPanel()
+            p.directoryURL = v
+            p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
+            p.message = L("A Garmin device is connected. Choose its drive “%@” to allow the program to read it.", "\(v.lastPathComponent)")
+            p.prompt = L("Allow")
+            NSApp.activate(ignoringOtherApps: true)
+            _ = p.runRemembering()
+        }
+    }
+    #endif
+
     /// All drives that look like a Garmin device.
     static func find() -> [GarminVolume] {
+        #if APPSTORE
+        ensureAccess()
+        #endif
         let fm = FileManager.default
         let vols = (try? fm.contentsOfDirectory(at: URL(fileURLWithPath: "/Volumes"), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
         var out: [GarminVolume] = []

@@ -4,8 +4,8 @@
 "GPX Organizer" = "GPX Organizer";
 "A native macOS app to browse and edit GPX tracks and waypoints on Garmin and online maps." = "Une app macOS native pour parcourir et modifier des traces et des points de passage GPX sur des cartes Garmin et en ligne.";
 "Back" = "Retour";
-"This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version." = "Ce programme est un logiciel libre : vous pouvez le redistribuer et/ou le modifier selon les termes de la Licence publique générale GNU telle que publiée par la Free Software Foundation, soit la version 3 de la licence, soit (à votre choix) toute version ultérieure.";
-"This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details." = "Ce programme est distribué dans l’espoir qu’il sera utile, mais SANS AUCUNE GARANTIE, sans même la garantie implicite de COMMERCIALISATION ou d’ADAPTATION À UN USAGE PARTICULIER. Consultez la Licence publique générale GNU pour plus de détails.";
+"GPX Organizer is open source software under the MIT License. The source code is at github.com/Martin-Doppelbauer/gpx-organizer." = "GPX Organizer est un logiciel open source sous licence MIT. Le code source est sur github.com/Martin-Doppelbauer/gpx-organizer.";
+"The software is provided “as is”, without warranty of any kind. See the full license for details." = "Le logiciel est fourni « tel quel », sans garantie d’aucune sorte. Voir la licence complète pour les détails.";
 "Map data and services" = "Données cartographiques et services";
 "GPX Organizer is an independent project and is not affiliated with or endorsed by Garmin Ltd. Garmin and BaseCamp are trademarks of Garmin Ltd." = "GPX Organizer est un projet indépendant, ni affilié à Garmin Ltd. ni approuvé par cette société. Garmin et BaseCamp sont des marques de Garmin Ltd.";
 "View Full License" = "Afficher la licence complète";
@@ -187,7 +187,7 @@
 "The result would not be valid XML; the file was left unchanged" = "Le résultat ne serait pas du XML valide ; le fichier est resté inchangé";
 "The original could not be moved to the Trash; the file was left unchanged" = "L’original n’a pas pu être placé dans la corbeille ; le fichier est resté inchangé";
 "Replace Elevation Data" = "Remplacer les données d’altitude";
-"The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com. Before a file is changed, its original goes to the Trash." = "Les altitudes des points de trace sont remplacées par des valeurs issues d’un modèle de terrain (résolution d’environ 50 à 90 m), puis le dénivelé positif et négatif est recalculé. Les altitudes proviennent d’une région téléchargée si l’une couvre la trace ; sinon, les coordonnées des points de trace sont envoyées à open-meteo.com. Avant toute modification d’un fichier, son original est placé dans la corbeille.";
+"The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com (Weather data by Open-Meteo.com, CC BY 4.0). Before a file is changed, its original goes to the Trash." = "Les altitudes des points de trace sont remplacées par des valeurs issues d’un modèle de terrain (résolution d’environ 50 à 90 m), puis le dénivelé positif et négatif est recalculé. Les altitudes proviennent d’une région téléchargée si l’une couvre la trace ; sinon, les coordonnées des points de trace sont envoyées à open-meteo.com (Weather data by Open-Meteo.com, CC BY 4.0). Avant toute modification d’un fichier, son original est placé dans la corbeille.";
 "Ascent %.0f → %.0f m, descent %.0f → %.0f m" = "Dénivelé positif %.0f → %.0f m, négatif %.0f → %.0f m";
 "Stop" = "Arrêter";
 "Replace Elevations" = "Remplacer les altitudes";
@@ -939,3 +939,5 @@
 "Short" = "Court";
 "Winding" = "Sinueux";
 "These weights are kept separately for fast, short and winding routes; they apply to the kind chosen above: %@." = "Ces pondérations sont enregistrées séparément pour les itinéraires rapides, courts et sinueux ; elles s’appliquent au type choisi ci-dessus : %@.";
+"A Garmin device is connected. Choose its drive “%@” to allow the program to read it." = "Un appareil Garmin est connecté. Choisissez son volume « %@ » pour que le programme puisse le lire.";
+"Allow" = "Autoriser";

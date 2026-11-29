@@ -6,7 +6,7 @@ struct GPXOrganizerApp: App {
     @NSApplicationDelegateAdaptor(QuitGuard.self) private var quitGuard
     @Environment(\.openWindow) private var openWindow
     @AppStorage("toolbarLabels") private var toolbarLabels = false
-    init() { Appearance.apply(); _ = RegionManager.shared }          // the downloaded regions must be known before the first route is planned
+    init() { ScopedAccess.restoreAll(); Appearance.apply(); _ = RegionManager.shared }          // the downloaded regions must be known before the first route is planned
 
     var body: some Scene {
         WindowGroup("GPX Organizer") { RootView() }

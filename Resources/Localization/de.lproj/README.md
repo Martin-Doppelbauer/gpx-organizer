@@ -6,6 +6,8 @@ GPX Organizer ist eine native macOS-App zum **Ansehen und Ordnen einer großen Z
 Deine Ordnerstruktur ist die Datenbank: Die App bildet die Ordner links ab, zeigt die Tracks des gewählten Ordners
 auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen, umbenennen und aufräumen.
 
+**Zuerst:** Wähle den Ordner mit deinen Routen auf der lokalen Festplatte mit dem Knopf **Ordner …** (unter dem Ordnerbaum). Danach erscheinen alle Unterordner mit den Routen im Ordnerbaum; das Programm merkt sich die Wahl.
+
 **Standardmäßig werden Online-Karten gezeigt.** Zusätzlich lassen sich lokale Open-Source-Karten im Garmin-Format (`.gmap` / `.img`) wählen.
 
 ## Funktionen
@@ -105,7 +107,7 @@ auf der Karte und lässt dich die Dateien sortieren, verschieben, zusammenfügen
 - *Ablage → Mit Garmin verbinden …* (oder das Kabelsymbol links neben der Kartenwahl in der Symbolleiste) (Reiter *Vom Gerät importieren*) liest die Aktivitätsdateien (FIT) direkt von einem per USB verbundenen Gerät, ohne Garmin Connect. Fahrradcomputer (Edge) erscheinen als Laufwerk namens GARMIN und werden aus
   `Garmin/Activities` gelesen. Neuere Uhren erscheinen nicht als Laufwerk (sie benutzen MTP); die App spricht MTP selbst. Die Liste zeigt alle Aktivitäten auf dem Gerät mit Datum, Uhrzeit und Größe und markiert die, deren Dateiname in deinen Ordnern noch nicht
   gefunden wird; die markierten werden in den Ordner „Garmin“ im Hauptordner geladen (Jahr wählbar). Das Gerät wird nur gelesen. Benutze ein USB-Datenkabel; hält ein anderes Programm das Gerät
-  (z. B. Android File Transfer oder Garmin Express), sagt der Dialog das und bietet an, es zu beenden. Die FIT-Dateien enthalten Herzfrequenz, Trittfrequenz und Leistung.
+  (z. B. Android File Transfer oder Garmin Express), sagt der Dialog das und bietet an, es zu beenden. Die Verbindung zu einer Uhr braucht manchmal etwas Zeit und mehrere Versuche (*Erneut suchen*). Beende vor dem Verbinden alle anderen Programme, die auf das Gerät zugreifen und eventuell sogar von selbst starten, wenn es angeschlossen wird, zum Beispiel Android File Transfer oder Garmin Express. Die FIT-Dateien enthalten Herzfrequenz, Trittfrequenz und Leistung.
 - Der Reiter *An Gerät senden* (auch aus dem Kontextmenü der Dateiliste) legt die markierten Tracks und Routen auf dem Gerät ab, um sie später zu fahren. Jedes unterstützte Format wird in GPX umgewandelt – als Track (das Gerät
   zeigt ihn als Strecke zum Abfahren) oder als Route (für die eigenen Abbiegehinweise des Geräts) – und nach `Garmin/NewFiles` kopiert; das Gerät übernimmt die neuen Strecken, wenn es abgezogen wird. Bei einem Laufwerk kann der
   Dialog das Gerät danach auswerfen. Auf dem Gerät wird nichts verändert oder gelöscht, und deine eigenen Dateien bleiben, wie sie sind. Wähle bei einem Edge den Modus „Garmin“ (Massenspeicher), falls das Gerät danach fragt.
@@ -171,7 +173,8 @@ Kartendaten und Dienste:
 
 ## Lizenz
 
-GPX Organizer ist freie Software, lizenziert unter der **GNU General Public License v3.0 oder später**. Siehe [LICENSE](LICENSE).
+GPX Organizer ist Open-Source-Software, lizenziert unter der **MIT-Lizenz**. Siehe [LICENSE](LICENSE).
+Die bisher auf GitHub veröffentlichten Versionen (bis 1.1.0) wurden unter der GNU General Public License v3 herausgegeben; die MIT-Lizenz gilt ab der Version, die diesen Hinweis enthält.
 Copyright © 2026 Martin Doppelbauer.
 
 GPX Organizer ist ein unabhängiges Projekt und weder mit Garmin Ltd. verbunden noch von Garmin Ltd. unterstützt.

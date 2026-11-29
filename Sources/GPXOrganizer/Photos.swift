@@ -149,7 +149,7 @@ final class PhotoStore: ObservableObject {
         p.prompt = L("Use This Folder")
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = false
         if let f = folderPath { p.directoryURL = URL(fileURLWithPath: f) }
-        guard p.runModal() == .OK, let u = p.url else { return false }
+        guard p.runRemembering() == .OK, let u = p.url else { return false }
         setFolder(u)
         return true
     }

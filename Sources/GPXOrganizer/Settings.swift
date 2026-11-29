@@ -78,7 +78,7 @@ final class MapsFolderSettings: ObservableObject {
         p.prompt = L("Use This Folder")
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.directoryURL = AppSettings.mapsRoot
-        if p.runModal() == .OK, let u = p.url { set(u) }
+        if p.runRemembering() == .OK, let u = p.url { set(u) }
     }
     func set(_ u: URL) {
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
@@ -108,7 +108,7 @@ final class TilesFolderSettings: ObservableObject {
         p.prompt = L("Use This Folder")
         p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
         p.directoryURL = TileCache.shared.root.deletingLastPathComponent()
-        if p.runModal() == .OK, let u = p.url { set(u) }
+        if p.runRemembering() == .OK, let u = p.url { set(u) }
     }
 
     func useDefault() {
@@ -275,19 +275,6 @@ struct SettingsView: View {
         .tabItem { Label("General", systemImage: "gearshape") }
         Form {
             Section {
-                Text("Garmin-compatible maps (.gmap, .img) are found in this folder.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Text(mapsFolder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                    Spacer()
-                    Button("Choose …") { mapsFolder.choose() }
-                }
-                HStack {
-                    Spacer()
-                    Button("Use Default Folder") { mapsFolder.set(AppSettings.defaultMapsFolder) }
-                }
-            } header: { Text("Maps folder").font(.headline) }
-            Section {
                 Text("Tiles of the online maps are kept on disk, so they load at once next time and also work offline. When the limit is reached, the oldest tiles are removed.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -321,7 +308,8 @@ struct SettingsView: View {
         MapsSettingsView(store: .shared, heading: L("Online maps"),
                          intro: L("The online maps in the map menu. Drag to change the order, or select a map and use the buttons."),
                          footer: L("The map is loaded from the server as small tiles, and kept on the local computer (Storage). Please respect the terms of use of each server; many free servers ask for an attribution, which is shown at the bottom of the map."),
-                         suggestions: { MapCatalog.suggestions(for: $0) })
+                         suggestions: { MapCatalog.suggestions(for: $0) },
+                         leading: AnyView(MapsFolderSection(mapsFolder: mapsFolder)))
             .tabItem { Label("Maps", systemImage: "map") }
         MapsSettingsView(store: .imagery, heading: L("Aerial imagery"),
                          intro: L("Aerial and satellite images you can show above the map (like BirdsEye). Drag to change the order, or select an entry and use the buttons."),
@@ -356,3 +344,23 @@ struct SettingsView: View {
 
 /// Remembers that the language was changed in this session (to show the hint to restart).
 final class LanguageState: ObservableObject { @Published var changed = false }
+
+/// Settings → Maps: the folder with the Garmin-compatible maps.
+struct MapsFolderSection: View {
+    @ObservedObject var mapsFolder: MapsFolderSettings
+    var body: some View {
+        Section {
+            Text("Garmin-compatible maps (.gmap, .img) are found in this folder.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Text(mapsFolder.path).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                Spacer()
+                Button("Choose …") { mapsFolder.choose() }
+            }
+            HStack {
+                Spacer()
+                Button("Use Default Folder") { mapsFolder.set(AppSettings.defaultMapsFolder) }
+            }
+        } header: { Text("Maps folder").font(.headline) }
+    }
+}

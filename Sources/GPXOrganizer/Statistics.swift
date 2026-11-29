@@ -170,7 +170,7 @@ struct StatsWindow<Content: View>: View {
         p.canChooseDirectories = true; p.canChooseFiles = false; p.allowsMultipleSelection = false
         p.directoryURL = store.root; p.prompt = L("Choose")
         p.message = L("Folder to analyze (including its sub-folders)")
-        guard p.runModal() == .OK, let u = p.url else { return }
+        guard p.runRemembering() == .OK, let u = p.url else { return }
         store.customRoot = u
         store.refresh(root: u)
     }

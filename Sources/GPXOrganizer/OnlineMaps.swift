@@ -116,10 +116,12 @@ struct MapsSettingsView: View {
     let intro: String
     let footer: String
     let suggestions: (Continent) -> [CatalogMap]
+    var leading: AnyView? = nil                 // an extra section above the list (the maps folder)
     @StateObject private var st = MapsPageState()
 
     var body: some View {
         Form {
+            if let leading { leading }
             Section {
                 Text(intro)
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

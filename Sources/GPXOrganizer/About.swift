@@ -28,14 +28,15 @@ struct AboutView: View {
                 Button("Back") { ui.showLicense = false }
             } else {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.")
-                    Text("This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.")
+                    Text("GPX Organizer is open source software under the MIT License. The source code is at github.com/Martin-Doppelbauer/gpx-organizer.")
+                    Text("The software is provided “as is”, without warranty of any kind. See the full license for details.")
                     Text("Map data and services").font(.caption).bold().padding(.top, 4)
                     Text("""
                     • © OpenStreetMap contributors (ODbL)
                     • OpenTopoMap (CC-BY-SA), map data © OpenStreetMap contributors, SRTM
                     • TopPlusOpen © Federal Agency for Cartography and Geodesy (BKG)
-                    • Knowledge of the Garmin map format thanks to the QMapShack project (GPL v3)
+                    • Weather data by Open-Meteo.com (CC BY 4.0): elevation data when no downloaded region covers a track
+                    • Knowledge of the Garmin map format thanks to the QMapShack project
                     """)
                     Text("GPX Organizer is an independent project and is not affiliated with or endorsed by Garmin Ltd. Garmin and BaseCamp are trademarks of Garmin Ltd.")
                         .foregroundStyle(.secondary)
@@ -43,7 +44,7 @@ struct AboutView: View {
                 .font(.caption).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("View Full License") { ui.showLicense = true }
-                    Link("gnu.org/licenses/gpl-3.0", destination: URL(string: "https://www.gnu.org/licenses/gpl-3.0.html")!)
+                    Link("github.com/Martin-Doppelbauer/gpx-organizer", destination: URL(string: "https://github.com/Martin-Doppelbauer/gpx-organizer")!)
                 }
             }
             Text("© 2026 Martin Doppelbauer").font(.caption2).foregroundStyle(.secondary)
@@ -54,7 +55,7 @@ struct AboutView: View {
 
     static var licenseText: String {
         if let u = Bundle.main.url(forResource: "LICENSE", withExtension: nil), let s = try? String(contentsOf: u, encoding: .utf8) { return s }
-        return "The full text of the GNU General Public License, version 3, is available at https://www.gnu.org/licenses/gpl-3.0.txt"
+        return "The full text of the MIT License is available at https://opensource.org/license/mit"
     }
 }
 

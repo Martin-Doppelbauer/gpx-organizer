@@ -14,7 +14,7 @@ The most important idea: **your folders are the database.** What you see in the 
 
 ## The first start
 
-- On the first start the program shows the folder *Documents*. Pick the folder that contains your routes: click **Folder …** (below the folder tree) and choose it. The program remembers it.
+- On the first start the program shows the folder *Documents*. Pick the folder that contains your routes: click **Folder …** (below the folder tree) and choose it. All its sub-folders with your routes then appear in the folder tree. The program remembers it.
 - Online maps are shown right away, you only need an internet connection. Nothing has to be installed or downloaded.
 - If macOS asks whether the program may access a folder (for example *Documents* or an external disk), click **Allow**. The program needs this to see your files.
 
@@ -110,6 +110,8 @@ Connect the device with a **USB data cable** (a charging-only cable does not wor
 - Click **Send**. The files are copied to the device. Unplug it (or let the program eject it) and the new courses appear on the device.
 
 If the device is not found: check the cable, wake up the device, on a bike computer choose the USB mode *Garmin* / *Mass Storage* if it asks, and quit programs like Garmin Express that may be using it.
+
+The connection to a watch sometimes takes a little time and several attempts (*Look Again*). Before you connect, quit all other programs that reach for the device and that may even start by themselves when it is plugged in, for example Android File Transfer or Garmin Express.
 
 ## Komoot
 

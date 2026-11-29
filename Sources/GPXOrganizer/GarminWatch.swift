@@ -1,7 +1,11 @@
 import SwiftUI
 import AppKit
 import IOKit
+#if APPSTORE
+import IOKit.usb
+#else
 import IOUSBHost
+#endif
 import BCCore
 
 // Reads the activity files (FIT) straight from a Garmin watch connected by USB.
@@ -37,10 +41,20 @@ struct WatchFile: Identifiable {
 }
 
 final class MTPClient {
+#if APPSTORE
+    // SANDBOX VERSION: the App Sandbox only allows the old USB interface (IOUSBLib), not IOUSBHost.
+    private typealias DevPtr = UnsafeMutablePointer<UnsafeMutablePointer<IOUSBDeviceInterface182>?>
+    private typealias IntfPtr = UnsafeMutablePointer<UnsafeMutablePointer<IOUSBInterfaceInterface190>?>
+    private var dev: DevPtr?
+    private var intf: IntfPtr?
+    private var pipeIn: UInt8 = 0
+    private var pipeOut: UInt8 = 0
+#else
     private var dev: IOUSBHostDevice?
     private var intf: IOUSBHostInterface?
     private var bin: IOUSBHostPipe?
     private var bout: IOUSBHostPipe?
+#endif
     private var tid = 0
 
     /// All work on the USB connection of the watch (reading, sending, closing) runs one after the other on this queue: a second
@@ -66,6 +80,123 @@ final class MTPClient {
         return svc != 0
     }
 
+#if APPSTORE
+    private static func uuid(_ b: [UInt8]) -> CFUUID {
+        CFUUIDCreateWithBytes(nil, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])
+    }
+    private static let plugInID = uuid([0xC2, 0x44, 0xE8, 0x58, 0x10, 0x9C, 0x11, 0xD4, 0x91, 0xD4, 0x00, 0x50, 0xE4, 0xC6, 0x42, 0x6F])
+    private static let deviceType = uuid([0x9d, 0xc7, 0xb7, 0x80, 0x9e, 0xc0, 0x11, 0xD4, 0xa5, 0x4f, 0x00, 0x0a, 0x27, 0x05, 0x28, 0x61])
+    private static let interfaceType = uuid([0x2d, 0x97, 0x86, 0xc6, 0x9e, 0xf3, 0x11, 0xD4, 0xad, 0x51, 0x00, 0x0a, 0x27, 0x05, 0x28, 0x61])
+    private static let deviceIID = uuid([0x15, 0x2f, 0xc4, 0x96, 0x48, 0x91, 0x11, 0xD5, 0x9d, 0x52, 0x00, 0x0a, 0x27, 0x80, 0x1e, 0x86])      // IOUSBDeviceInterface182
+    private static let interfaceIID = uuid([0x8f, 0xdb, 0x84, 0x55, 0x74, 0xa6, 0x11, 0xD6, 0x97, 0xb1, 0x00, 0x30, 0x65, 0xd3, 0x60, 0x8e])   // IOUSBInterfaceInterface190
+
+    /// The COM-style interface of a USB service (device or interface) from the old IOUSBLib.
+    private static func queryInterface(_ svc: io_service_t, type: CFUUID, iid: CFUUID) throws -> UnsafeMutableRawPointer {
+        var plug: UnsafeMutablePointer<UnsafeMutablePointer<IOCFPlugInInterface>?>?
+        var score: Int32 = 0
+        let kr = IOCreatePlugInInterfaceForService(svc, type, plugInID, &plug, &score)
+        guard kr == KERN_SUCCESS, let plug, let vt = plug.pointee else {
+            if kr == kIOReturnExclusiveAccess { throw MTPError.busy }
+            throw MTPError.failed(L("The watch could not be opened: %@", "IOCreatePlugInInterfaceForService \(String(kr, radix: 16))"))
+        }
+        var raw: LPVOID?
+        _ = vt.pointee.QueryInterface(plug, CFUUIDGetUUIDBytes(iid), &raw)
+        IODestroyPlugInInterface(plug)
+        guard let raw else { throw MTPError.failed(L("The watch could not be opened: %@", "QueryInterface")) }
+        return raw
+    }
+
+    init() throws {
+        let m = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
+        m["IOPropertyMatch"] = ["idVendor": 0x091E]                 // Garmin
+        var it: io_iterator_t = 0
+        IOServiceGetMatchingServices(kIOMainPortDefault, m as CFDictionary, &it)
+        let svc = IOIteratorNext(it)
+        IOObjectRelease(it)
+        guard svc != 0 else { throw MTPError.noDevice }
+        defer { IOObjectRelease(svc) }
+        let d = try Self.queryInterface(svc, type: Self.deviceType, iid: Self.deviceIID).assumingMemoryBound(to: UnsafeMutablePointer<IOUSBDeviceInterface182>?.self)
+        dev = d
+        var kr = d.pointee!.pointee.USBDeviceOpenSeize(d)
+        if kr != KERN_SUCCESS { kr = d.pointee!.pointee.USBDeviceOpen(d) }
+        guard kr == KERN_SUCCESS else {
+            close()
+            if kr == kIOReturnExclusiveAccess { throw MTPError.busy }
+            throw MTPError.failed(L("The watch could not be opened: %@", "USBDeviceOpen \(String(UInt32(bitPattern: kr), radix: 16))"))
+        }
+        kr = d.pointee!.pointee.SetConfiguration(d, 1)
+        guard kr == KERN_SUCCESS else {
+            close()
+            throw MTPError.failed(L("The watch could not be opened: %@", "SetConfiguration \(String(UInt32(bitPattern: kr), radix: 16))"))
+        }
+        // the interface appears a moment after the configuration: the first one with a bulk pipe in each direction
+        var req = IOUSBFindInterfaceRequest(bInterfaceClass: 0xFFFF, bInterfaceSubClass: 0xFFFF, bInterfaceProtocol: 0xFFFF, bAlternateSetting: 0xFFFF)
+        var found = false
+        for _ in 0..<20 where !found {
+            var it2: io_iterator_t = 0
+            guard d.pointee!.pointee.CreateInterfaceIterator(d, &req, &it2) == KERN_SUCCESS else { usleep(150_000); continue }
+            while case let isvc = IOIteratorNext(it2), isvc != 0 {
+                defer { IOObjectRelease(isvc) }
+                guard let raw = try? Self.queryInterface(isvc, type: Self.interfaceType, iid: Self.interfaceIID) else { continue }
+                let i = raw.assumingMemoryBound(to: UnsafeMutablePointer<IOUSBInterfaceInterface190>?.self)
+                var ok = i.pointee!.pointee.USBInterfaceOpenSeize(i)
+                if ok != KERN_SUCCESS { ok = i.pointee!.pointee.USBInterfaceOpen(i) }
+                guard ok == KERN_SUCCESS else { _ = i.pointee!.pointee.Release(i); continue }
+                var n: UInt8 = 0
+                _ = i.pointee!.pointee.GetNumEndpoints(i, &n)
+                var pin: UInt8 = 0, pout: UInt8 = 0
+                if n > 0 {
+                    for pipe in 1...n {
+                        var dir: UInt8 = 0, num: UInt8 = 0, type: UInt8 = 0, interval: UInt8 = 0
+                        var maxPacket: UInt16 = 0
+                        if i.pointee!.pointee.GetPipeProperties(i, pipe, &dir, &num, &type, &maxPacket, &interval) == KERN_SUCCESS, type == 2 {   // bulk
+                            if dir == 1 { pin = pipe } else if dir == 0 { pout = pipe }
+                        }
+                    }
+                }
+                if pin != 0 && pout != 0 { intf = i; pipeIn = pin; pipeOut = pout; found = true; break }
+                _ = i.pointee!.pointee.USBInterfaceClose(i); _ = i.pointee!.pointee.Release(i)
+            }
+            IOObjectRelease(it2)
+            if !found { usleep(150_000) }
+        }
+        guard found else { close(); throw MTPError.failed(L("The watch does not offer a file transfer interface.")) }
+    }
+
+    func close() {
+        if intf != nil { _ = try? transact(0x1003, [1]) }           // CloseSession
+        if let i = intf { _ = i.pointee!.pointee.USBInterfaceClose(i); _ = i.pointee!.pointee.Release(i) }
+        if let d = dev { _ = d.pointee!.pointee.USBDeviceClose(d); _ = d.pointee!.pointee.Release(d) }
+        intf = nil; dev = nil; pipeIn = 0; pipeOut = 0
+    }
+
+    private func write(_ bytes: [UInt8]) throws {
+        guard let intf, pipeOut != 0 else { throw MTPError.failed("not connected") }
+        var data = bytes
+        func send() -> IOReturn { data.withUnsafeMutableBytes { intf.pointee!.pointee.WritePipeTO(intf, pipeOut, $0.baseAddress, UInt32(bytes.count), 15_000, 15_000) } }
+        var kr = send()
+        if kr != KERN_SUCCESS {                                      // a stalled pipe is cleared and the transfer tried once more
+            _ = intf.pointee!.pointee.ClearPipeStallBothEnds(intf, pipeOut)
+            kr = send()
+            if kr != KERN_SUCCESS {
+                throw MTPError.failed(L("Sending to the device failed: %@ (%@ %@, %@ bytes).", "WritePipe", "IOKit", "\(String(UInt32(bitPattern: kr), radix: 16))", "\(bytes.count)"))
+            }
+        }
+    }
+
+    private func read(_ size: Int) throws -> Data {
+        guard let intf, pipeIn != 0 else { throw MTPError.failed("not connected") }
+        var buf = [UInt8](repeating: 0, count: size)
+        var n = UInt32(size)
+        let kr = buf.withUnsafeMutableBytes { intf.pointee!.pointee.ReadPipeTO(intf, pipeIn, $0.baseAddress, &n, 20_000, 20_000) }
+        guard kr == KERN_SUCCESS else {
+            _ = intf.pointee!.pointee.ClearPipeStallBothEnds(intf, pipeIn)
+            throw MTPError.failed(L("Sending to the device failed: %@ (%@ %@, %@ bytes).", "ReadPipe", "IOKit", "\(String(UInt32(bitPattern: kr), radix: 16))", "\(size)"))
+        }
+        return Data(buf[0..<Int(n)])
+    }
+
+#else
     init() throws {
         let m = IOServiceMatching("IOUSBHostDevice") as NSMutableDictionary
         m["IOPropertyMatch"] = ["idVendor": 0x091E]                 // Garmin
@@ -137,6 +268,8 @@ final class MTPClient {
         try bin.__sendIORequest(with: d, bytesTransferred: &n, completionTimeout: 20)
         return Data(bytes: d.bytes, count: n)
     }
+
+#endif
 
     /// One MTP transaction: (response code, data payload).
     func transact(_ code: Int, _ params: [Int] = []) throws -> (code: Int, data: Data) {

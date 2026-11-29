@@ -110,7 +110,7 @@ struct ElevationFixSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Replace Elevation Data").font(.headline)
-            Text("The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com. Before a file is changed, its original goes to the Trash.")
+            Text("The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com (Weather data by Open-Meteo.com, CC BY 4.0). Before a file is changed, its original goes to the Trash.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             List(d.items) { it in
                 VStack(alignment: .leading, spacing: 2) {

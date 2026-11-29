@@ -4,8 +4,8 @@
 "GPX Organizer" = "GPX Organizer";
 "A native macOS app to browse and edit GPX tracks and waypoints on Garmin and online maps." = "A native macOS app to browse and edit GPX tracks and waypoints on Garmin and online maps.";
 "Back" = "Back";
-"This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version." = "This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.";
-"This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details." = "This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.";
+"GPX Organizer is open source software under the MIT License. The source code is at github.com/Martin-Doppelbauer/gpx-organizer." = "GPX Organizer is open source software under the MIT License. The source code is at github.com/Martin-Doppelbauer/gpx-organizer.";
+"The software is provided “as is”, without warranty of any kind. See the full license for details." = "The software is provided “as is”, without warranty of any kind. See the full license for details.";
 "Map data and services" = "Map data and services";
 "GPX Organizer is an independent project and is not affiliated with or endorsed by Garmin Ltd. Garmin and BaseCamp are trademarks of Garmin Ltd." = "GPX Organizer is an independent project and is not affiliated with or endorsed by Garmin Ltd. Garmin and BaseCamp are trademarks of Garmin Ltd.";
 "View Full License" = "View Full License";
@@ -187,7 +187,7 @@
 "The result would not be valid XML; the file was left unchanged" = "The result would not be valid XML; the file was left unchanged";
 "The original could not be moved to the Trash; the file was left unchanged" = "The original could not be moved to the Trash; the file was left unchanged";
 "Replace Elevation Data" = "Replace Elevation Data";
-"The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com. Before a file is changed, its original goes to the Trash." = "The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com. Before a file is changed, its original goes to the Trash.";
+"The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com (Weather data by Open-Meteo.com, CC BY 4.0). Before a file is changed, its original goes to the Trash." = "The heights of the track points are replaced by values from a terrain model (about 50–90 m resolution) and ascent and descent are calculated again. The heights come from a downloaded region if one covers the track; otherwise the coordinates of the track points are sent to open-meteo.com (Weather data by Open-Meteo.com, CC BY 4.0). Before a file is changed, its original goes to the Trash.";
 "Ascent %.0f → %.0f m, descent %.0f → %.0f m" = "Ascent %.0f → %.0f m, descent %.0f → %.0f m";
 "Stop" = "Stop";
 "Replace Elevations" = "Replace Elevations";
@@ -939,3 +939,5 @@
 "Short" = "Short";
 "Winding" = "Winding";
 "These weights are kept separately for fast, short and winding routes; they apply to the kind chosen above: %@." = "These weights are kept separately for fast, short and winding routes; they apply to the kind chosen above: %@.";
+"A Garmin device is connected. Choose its drive “%@” to allow the program to read it." = "A Garmin device is connected. Choose its drive “%@” to allow the program to read it.";
+"Allow" = "Allow";

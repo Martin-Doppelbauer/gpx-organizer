@@ -41,7 +41,9 @@ public final class FolderNode: Identifiable, Hashable {
                                                  options: [.skipsHiddenFiles])) ?? []
         // In the home folder, never touch the folders macOS protects for other apps (Music, Photos …):
         // listing or counting them would make macOS ask the user for access that this program does not need.
-        let home = URL(fileURLWithPath: NSHomeDirectory()).standardizedFileURL
+        var homePath = NSHomeDirectory()          // in the sandbox that is the program's container: the real home folder is meant
+        if let pw = getpwuid(getuid()), let d = pw.pointee.pw_dir { homePath = String(cString: d) }
+        let home = URL(fileURLWithPath: homePath).standardizedFileURL
         let skipInHome: Set<String> = ["Music", "Pictures", "Movies", "Library", "Applications", "Public"]
         let isHome = url.standardizedFileURL == home
         var kids: [FolderNode] = []
