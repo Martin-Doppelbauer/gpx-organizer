@@ -52,6 +52,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
  <key>NSPrincipalClass</key><string>NSApplication</string>
  <key>CFBundleDocumentTypes</key><array><dict>
    <key>CFBundleTypeName</key><string>GPX</string><key>CFBundleTypeRole</key><string>Viewer</string>
+   <key>LSHandlerRank</key><string>Alternate</string>
    <key>CFBundleTypeExtensions</key><array><string>gpx</string></array></dict></array>
 </dict></plist>
 PLIST
@@ -65,6 +66,7 @@ if [[ -n "${APPSTORE:-}" ]]; then
   cp GPXOrganizer.entitlements "$ENT"
   if [[ -n "${PROFILE:-}" && -n "${TEAM_ID:-}" ]]; then
     cp "$PROFILE" "$APP/Contents/embedded.provisionprofile"
+    xattr -cr "$APP"                                    # the downloaded profile carries com.apple.quarantine, which the store refuses
     /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $TEAM_ID.$BUNDLE_ID" -c "Add :com.apple.developer.team-identifier string $TEAM_ID" "$ENT"
   fi
   codesign --force --sign "${APP_SIGN:-${ID:--}}" --entitlements "$ENT" "$APP"
