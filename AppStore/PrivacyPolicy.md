@@ -1,9 +1,0 @@
-# Datenschutzerklärung / Privacy Policy – GPX Organizer (Entwurf, auf eigener Webseite veröffentlichen)
-
-**Deutsch.** GPX Organizer sammelt, speichert und überträgt keine personenbezogenen Daten an den Entwickler. Es gibt kein Konto, keine Analyse und keine Werbung. Deine Dateien (Tracks, Fotos, Karten) werden nur in den von dir gewählten Ordnern gelesen bzw. geschrieben und bleiben auf deinem Computer.
-Zur Anzeige und Berechnung ruft das Programm auf deinen Wunsch Dienste Dritter auf: Kartenkacheln und Luftbilder der in den Einstellungen eingetragenen Kartenserver, Höhendaten (open-meteo.com), Online-Routing und Ortssuche, wenn keine heruntergeladene Region genutzt wird, sowie Komoot, wenn du die Anbindung benutzt. Dabei erhalten diese Dienste technisch bedingt deine IP-Adresse und die für die Anfrage nötigen Koordinaten bzw. Kartenausschnitte. Für sie gelten deren eigene Datenschutzbestimmungen. Komoot-Zugangsdaten werden nur im Schlüsselbund deines Macs gespeichert.
-Kontakt: <deine E-Mail-Adresse>
-
-**English.** GPX Organizer does not collect, store or transmit personal data to the developer. There is no account, no analytics and no advertising. Your files (tracks, photos, maps) are only read or written in folders you choose and stay on your computer.
-On your request the program contacts third-party services to show and calculate things: map tiles and aerial images from the map servers listed in Settings, elevation data (open-meteo.com), online routing and place search when no downloaded region is used, and Komoot when you use that connection. These services necessarily receive your IP address and the coordinates or map areas needed for the request; their own privacy policies apply. Komoot credentials are stored only in your Mac's keychain.
-Contact: <your e-mail address>

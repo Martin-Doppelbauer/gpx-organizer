@@ -4,3 +4,5 @@ dist/
 *.xcuserstate
 .build-appstore/
 App Store/
+APPSTORE.md
+AppStore/
