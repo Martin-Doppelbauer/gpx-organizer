@@ -5,11 +5,12 @@ import BCCore
 // Optional coloring of the selected track by speed or by gradient, and small direction arrows along the tracks.
 
 enum TrackColorMode: String, CaseIterable {
-    case off, speed, gradient, heartRate, power, cadence
+    case off, speed, gradient, power, cadence, heartRate, heartZones
     var title: String {
         switch self {
         case .off: return L("Normal"); case .speed: return L("By Speed"); case .gradient: return L("By Gradient")
         case .heartRate: return L("By Heart Rate"); case .power: return L("By Power"); case .cadence: return L("By Cadence")
+        case .heartZones: return L("By Heart Rate Zones")
         }
     }
     /// The graph curve that holds the values (nil for "Normal" and gradient).
@@ -43,6 +44,10 @@ final class ColorTrack {
     let x: [Double], y: [Double]        // Web-Mercator
     let bin: [UInt8]                    // piece i runs from point i to i+1
     let low: String, high: String
+    var zones: Bool { mode == .heartZones }
+    /// The colour of a bin: the ramp, or for the heart rate zones the colour of zone 1 … 5 (0 = below zone 1).
+    func cgColor(_ b: Int) -> CGColor { zones ? HRZone.cgColor(b) : ColorRamp.cgColors[b] }
+    func color(_ b: Int) -> Color { zones ? HRZone.color(b) : ColorRamp.colors[b] }
 
     init?(path: String, mode: TrackColorMode, profile p: Profile) {
         guard mode != .off, p.dist.count >= 3 else { return nil }
@@ -75,11 +80,17 @@ final class ColorTrack {
             let s = value.sorted()
             lo = s[Int(Double(n - 1) * 0.05)]; hi = max(lo + 1, s[Int(Double(n - 1) * 0.95)])
             low = String(format: "%.0f %@", lo, ch.unit); high = String(format: "%.0f %@", hi, ch.unit)
+        case .heartZones:
+            guard p.hasHeartRate, p.hr.count == n else { return nil }
+            for i in 0..<n { value[i] = (p.hr[max(0, i - 1)] + p.hr[i] + p.hr[min(n - 1, i + 1)]) / 3 }
+            low = "Z1"; high = "Z5"
         case .off: return nil
         }
         var bins = [UInt8](repeating: 0, count: n - 1)
+        let mx = HRZone.maxHR
         for i in 0..<(n - 1) {
             let v = (value[i] + value[i + 1]) / 2
+            if mode == .heartZones { bins[i] = UInt8(HRZone.zone(v, max: mx) ?? 0); continue }
             bins[i] = UInt8(min(Double(ColorRamp.bins - 1), max(0, (v - lo) / (hi - lo) * Double(ColorRamp.bins - 1)).rounded()))
         }
         self.path = path; self.mode = mode; self.bin = bins; self.low = low; self.high = high
@@ -156,13 +167,14 @@ extension MapNSView {
         let r = CGRect(x: 14, y: 14, width: 190, height: 40)
         ctx.setFillColor(CGColor(gray: 1, alpha: 0.88)); ctx.addPath(CGPath(roundedRect: r, cornerWidth: 6, cornerHeight: 6, transform: nil)); ctx.fillPath()
         let bar = CGRect(x: r.minX + 10, y: r.minY + 8, width: r.width - 20, height: 9)
-        let w = bar.width / CGFloat(ColorRamp.bins)
-        for i in 0..<ColorRamp.bins { ctx.setFillColor(ColorRamp.cgColors[i]); ctx.fill(CGRect(x: bar.minX + CGFloat(i) * w, y: bar.minY, width: w + 0.5, height: bar.height)) }
+        let nb = ct.zones ? 5 : ColorRamp.bins
+        let w = bar.width / CGFloat(nb)
+        for i in 0..<nb { ctx.setFillColor(ct.zones ? HRZone.cgColor(i + 1) : ColorRamp.cgColors[i]); ctx.fill(CGRect(x: bar.minX + CGFloat(i) * w, y: bar.minY, width: w + 0.5, height: bar.height)) }
         let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10), .foregroundColor: NSColor.black]
         NSAttributedString(string: ct.low, attributes: a).draw(at: CGPoint(x: bar.minX, y: bar.maxY + 3))
         let hs = NSAttributedString(string: ct.high, attributes: a)
         hs.draw(at: CGPoint(x: bar.maxX - hs.size().width, y: bar.maxY + 3))
-        let ts = NSAttributedString(string: ct.mode == .gradient ? "Gradient" : (ct.mode.channel?.title ?? ""), attributes: [.font: NSFont.boldSystemFont(ofSize: 9), .foregroundColor: NSColor.darkGray])
+        let ts = NSAttributedString(string: ct.mode == .gradient ? "Gradient" : (ct.zones ? L("Heart rate zones") : (ct.mode.channel?.title ?? "")), attributes: [.font: NSFont.boldSystemFont(ofSize: 9), .foregroundColor: NSColor.darkGray])
         ts.draw(at: CGPoint(x: bar.midX - ts.size().width / 2, y: bar.maxY + 4))
     }
 }

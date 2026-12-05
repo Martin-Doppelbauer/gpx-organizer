@@ -287,9 +287,18 @@ final class MapNSView: NSView {
 
     /// Margin factor: layers are rendered larger than the view so small pans need no new render.
     private func expanded(_ s: ViewState) -> ViewState {
-        var e = s
-        e.width = Int(Double(s.width) * 1.35); e.height = Int(Double(s.height) * 1.35)
+        var e = s.unrotated                                   // the bitmaps are made north-up and turned when they are drawn
+        let c = s.coverSize
+        e.width = Int(Double(c.width) * 1.35); e.height = Int(Double(c.height) * 1.35)
         return e
+    }
+
+    /// The north-up rectangle that a layer has to cover for the (possibly turned) view.
+    private var coverView: ViewState {
+        var v = state.unrotated
+        let c = state.coverSize
+        v.width = c.width; v.height = c.height
+        return v
     }
 
     /// Request new bitmaps only when the current ones do not cover the view (or the content changed).
@@ -298,10 +307,10 @@ final class MapNSView: NSView {
         let scale = window?.backingScaleFactor ?? 2
         if tileSource == nil, let m = map {
             let k = m.id
-            if !mapLayer.covers(state, key: k) { mapForRender = m; mapLayer.request(expanded(state), scale: scale, key: k) }
+            if !mapLayer.covers(coverView, key: k) { mapForRender = m; mapLayer.request(expanded(state), scale: scale, key: k) }
         }
         let k = overlayKey
-        if !tracks.isEmpty, !trackLayer.covers(state, key: k) {
+        if !tracks.isEmpty, !trackLayer.covers(coverView, key: k) {
             let skip: Set<String> = edit.map { [$0.url.path] } ?? Set(foreground.map { [$0] } ?? []).union(multiSelected)
             trackJob = (tracks, styles, skip)
             trackLayer.request(expanded(state), scale: scale, key: k)
@@ -376,11 +385,12 @@ final class MapNSView: NSView {
         let c = state.screen(mx: s.mx, my: s.my)
         let w = Double(s.width) * k, h = Double(s.height) * k
         ctx.saveGState()
-        // bitmap is top-left origin; view is flipped, so flip locally to draw upright
-        let r = CGRect(x: Double(c.x) - w / 2, y: Double(c.y) - h / 2, width: w, height: h)
-        ctx.translateBy(x: r.minX, y: r.maxY); ctx.scaleBy(x: 1, y: -1)
-        ctx.interpolationQuality = abs(k - 1) < 0.001 ? .none : .low       // unscaled: a plain copy
-        ctx.draw(img, in: CGRect(x: 0, y: 0, width: r.width, height: r.height))
+        // bitmap is top-left origin; view is flipped, so flip locally to draw upright; a turned map turns the bitmap around its centre
+        ctx.translateBy(x: c.x, y: c.y)
+        if state.rotation != 0 { ctx.rotate(by: CGFloat(state.rotation)) }
+        ctx.translateBy(x: -w / 2, y: h / 2); ctx.scaleBy(x: 1, y: -1)
+        ctx.interpolationQuality = (abs(k - 1) < 0.001 && state.rotation == 0) ? .none : .low       // unscaled: a plain copy
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         ctx.restoreGState()
     }
 
@@ -411,7 +421,7 @@ final class MapNSView: NSView {
         let scale = UserDefaults.standard.bool(forKey: "sharpTiles") ? Double(window?.backingScaleFactor ?? 2) : 1.0
         let z = max(0, min(ts.maxZoom, Int(ceil(log2(max(1, state.worldSize * scale / 256))))))
         let n = Double(1 << z)
-        let (wx0, wy0) = state.world(.zero), (wx1, wy1) = state.world(CGPoint(x: state.width, y: state.height))
+        let wb = state.worldBoxOfView, (wx0, wy0, wx1, wy1) = (wb.x0, wb.y0, wb.x1, wb.y1)
         let x0 = max(0, Int(floor(wx0 * n))), x1 = min(Int(n) - 1, Int(floor(wx1 * n)))
         let y0 = max(0, Int(floor(wy0 * n))), y1 = min(Int(n) - 1, Int(floor(wy1 * n)))
         guard x1 >= x0, y1 >= y0, (x1 - x0 + 1) * (y1 - y0 + 1) <= 400 else { return }
@@ -429,7 +439,16 @@ final class MapNSView: NSView {
         for ty in y0...y1 {
             for tx in x0...x1 {
                 let tl = state.screen(mx: Double(tx) / n, my: Double(ty) / n)
-                let rect = CGRect(x: tl.x - 0.3, y: tl.y - 0.3, width: size + 0.6, height: size + 0.6)
+                if state.rotation != 0 {                                   // a turned map: tiles that lie outside the view are not needed
+                    let mid = state.screen(mx: (Double(tx) + 0.5) / n, my: (Double(ty) + 0.5) / n)
+                    if !bounds.insetBy(dx: -size * 0.75, dy: -size * 0.75).contains(mid) { continue }
+                }
+                // the tile is drawn in its own (turned) frame: its top-left corner is the origin
+                ctx.saveGState()
+                defer { ctx.restoreGState() }
+                ctx.translateBy(x: tl.x, y: tl.y)
+                if state.rotation != 0 { ctx.rotate(by: CGFloat(state.rotation)) }
+                let rect = CGRect(x: -0.3, y: -0.3, width: size + 0.6, height: size + 0.6)
                 if let img = cache.cached(ts, z, tx, ty) { put(img, rect, "\(ts.id)/\(z)/\(tx)/\(ty)"); continue }
                 missing += 1
                 cache.fetch(ts, z, tx, ty) { [weak self] in self?.needsDisplay = true }
@@ -438,7 +457,7 @@ final class MapNSView: NSView {
                     let px = tx >> dz, py = ty >> dz
                     if let img = cache.cached(ts, z - dz, px, py) {
                         let f = Double(1 << dz)
-                        let pr = CGRect(x: tl.x - Double(tx - (px << dz)) * size, y: tl.y - Double(ty - (py << dz)) * size, width: size * f, height: size * f)
+                        let pr = CGRect(x: -Double(tx - (px << dz)) * size, y: -Double(ty - (py << dz)) * size, width: size * f, height: size * f)
                         ctx.saveGState(); ctx.clip(to: rect); put(img, pr, "\(ts.id)/\(z - dz)/\(px)/\(py)"); ctx.restoreGState()
                         break
                     }
@@ -530,7 +549,7 @@ final class MapNSView: NSView {
                         cp.addLine(to: pts[i + 1])
                     } else { down = false }
                 }
-                if !cp.isEmpty { ctx.setStrokeColor(ColorRamp.cgColors[b]); ctx.addPath(cp); ctx.strokePath() }
+                if !cp.isEmpty { ctx.setStrokeColor(ct.cgColor(b)); ctx.addPath(cp); ctx.strokePath() }
             }
         } else {
             ctx.setStrokeColor(st?.cgColor ?? f.color); ctx.setLineWidth(line)
@@ -540,7 +559,7 @@ final class MapNSView: NSView {
         if showArrows {
             if let ct {
                 let pts = (0..<ct.x.count).map { state.screen(mx: ct.x[$0], my: ct.y[$0]) }
-                drawArrows(ctx, lines: [pts]) { _, i in ColorRamp.cgColors[Int(ct.bin[min(i, ct.bin.count - 1)])] }
+                drawArrows(ctx, lines: [pts]) { _, i in ct.cgColor(Int(ct.bin[min(i, ct.bin.count - 1)])) }
             } else {
                 let col = st?.cgColor ?? f.color
                 let lines: [[CGPoint]] = f.lodSegments(step: 0.6 / state.worldSize).map { seg in
@@ -561,8 +580,7 @@ final class MapNSView: NSView {
 
     private func drawTracks(_ ctx: CGContext) {
         let vis = CGRect(x: -20, y: -20, width: Double(state.width) + 40, height: Double(state.height) + 40)
-        let (wx0, wy0) = state.world(CGPoint(x: vis.minX, y: vis.minY))
-        let (wx1, wy1) = state.world(CGPoint(x: vis.maxX, y: vis.maxY))
+        let vb = state.worldBox(vis), (wx0, wy0, wx1, wy1) = (vb.x0, vb.y0, vb.x1, vb.y1)
         ctx.setLineCap(.round); ctx.setLineJoin(.round)
         func path(_ f: GPXFile) -> CGPath? {
             guard f.maxX >= wx0, f.minX <= wx1, f.maxY >= wy0, f.minY <= wy1 else { return nil }
@@ -814,13 +832,16 @@ final class MapNSView: NSView {
         let ws = max(1024.0, min(134217728.0, state.worldSize * factor))
         state.worldSize = ws
         // keep the point under the cursor fixed
-        state.mx = wx - (Double(p.x) - Double(state.width) / 2) / ws
-        state.my = wy - (Double(p.y) - Double(state.height) / 2) / ws
+        var probe = state; probe.mx = 0; probe.my = 0; probe.worldSize = ws
+        let off = probe.worldDelta(dx: Double(p.x) - Double(state.width) / 2, dy: Double(p.y) - Double(state.height) / 2)
+        state.mx = wx - off.0
+        state.my = wy - off.1
         notify(); refreshLayers(); needsDisplay = true
     }
 
     private func pan(dx: Double, dy: Double) {
-        state.mx -= dx / state.worldSize; state.my -= dy / state.worldSize
+        let wd = state.worldDelta(dx: dx, dy: dy)
+        state.mx -= wd.0; state.my -= wd.1
         state.my = max(0.001, min(0.999, state.my))
         notify(); refreshLayers(); needsDisplay = true
     }
@@ -1093,6 +1114,15 @@ final class MapNSView: NSView {
             hideHover()
             return
         }
+        // Option + left / right turns the map by 15°, Option + up points it to the north again
+        if [123, 124, 126].contains(e.keyCode), e.modifierFlags.contains(.option), e.modifierFlags.intersection([.command, .control]).isEmpty {
+            var r = e.keyCode == 126 ? 0 : state.rotation + (e.keyCode == 123 ? -1 : 1) * .pi / 12
+            if r > .pi { r -= 2 * .pi } else if r < -.pi { r += 2 * .pi }
+            state.rotation = r
+            notify(); refreshLayers(); needsDisplay = true
+            hideHover()
+            return
+        }
         // arrow keys move the map (Shift: farther); the view moves in the direction of the arrow
         if (123...126).contains(e.keyCode), e.modifierFlags.intersection([.command, .control, .option]).isEmpty {
             let step: Double = e.modifierFlags.contains(.shift) ? 360 : 90
@@ -1237,8 +1267,7 @@ final class MapNSView: NSView {
 
     private func tracksDescription(at p: CGPoint) -> [String] {
         let tol = 6.0
-        let (x0, y0) = state.world(CGPoint(x: p.x - tol, y: p.y - tol))
-        let (x1, y1) = state.world(CGPoint(x: p.x + tol, y: p.y + tol))
+        let hb = state.worldBox(CGRect(x: p.x - tol, y: p.y - tol, width: 2 * tol, height: 2 * tol)), (x0, y0, x1, y1) = (hb.x0, hb.y0, hb.x1, hb.y1)
         let step = 0.6 / state.worldSize
         var hits: [(GPXFile, Double)] = []
         for f in tracks {
@@ -1309,8 +1338,7 @@ final class MapNSView: NSView {
         var best: (String, Double)?
         let order = tracks.reversed()          // top-most first
         for f in order {
-            let (x0, y0) = state.world(CGPoint(x: p.x - tol, y: p.y - tol))
-            let (x1, y1) = state.world(CGPoint(x: p.x + tol, y: p.y + tol))
+            let hb = state.worldBox(CGRect(x: p.x - tol, y: p.y - tol, width: 2 * tol, height: 2 * tol)), (x0, y0, x1, y1) = (hb.x0, hb.y0, hb.x1, hb.y1)
             guard f.maxX >= x0, f.minX <= x1, f.maxY >= y0, f.minY <= y1 else { continue }
             var d = Double.infinity
             if f.isWaypointFile {

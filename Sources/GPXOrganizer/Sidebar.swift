@@ -105,9 +105,13 @@ enum FileKeys {
 extension View {
     /// The grey bars of the sidebar end like the lists next to them: a few white pixels at the right edge (where the scroll bars sit),
     /// so that the edge to the map is the same from top to bottom.
+    /// A bar with a tint that does not let the map behind the sidebar shine through.
+    func solidBar(_ tint: Color) -> some View {
+        self.background { ZStack { Color(nsColor: .windowBackgroundColor); tint } }
+    }
+
     func sidebarBar() -> some View {
-        self.padding(.trailing, 3)
-            .overlay(alignment: .trailing) { Color(nsColor: .textBackgroundColor).frame(width: 3) }       // the strip takes the height of the bar
+        self
     }
 }
 
@@ -146,12 +150,23 @@ struct SidebarView: View, Equatable {
     private var folderPane: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "folder.fill.badge.gearshape").foregroundStyle(.blue)
-                Text("Folders").font(.system(size: 13, weight: .semibold))
+                Button { chooseFolder() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.fill.badge.gearshape").foregroundStyle(.blue)
+                        Text("Folders").font(.system(size: 13, weight: .semibold))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help(L("Choose a different folder"))
                 Spacer()
+                LoadingBadge().environmentObject(model)
+                Button { model.newFolder(in: displayedFolder.map { URL(fileURLWithPath: $0) } ?? model.rootURL) } label: {
+                    Image(systemName: "folder.badge.plus").foregroundStyle(.blue)
+                }
+                .buttonStyle(.plain).help(L("New folder in the selected folder"))
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Color.blue.opacity(0.10))
+            .solidBar(Color.blue.opacity(0.10))
             .sidebarBar()
             Divider()
             if let tree {
@@ -159,10 +174,6 @@ struct SidebarView: View, Equatable {
             } else {
                 ProgressView().frame(maxHeight: .infinity)
             }
-            Divider()
-            SidebarFooter(chooseFolder: chooseFolder).environmentObject(model)
-                .background(Color.blue.opacity(0.06))
-                .sidebarBar()
         }
     }
 
@@ -193,10 +204,10 @@ struct SidebarView: View, Equatable {
                 .help("Sort files: name, type, date (reversible)")
             }
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(Color.secondary.opacity(0.12))
+            .solidBar(Color.secondary.opacity(0.12))
             .sidebarBar()
             SubfoldersToggle().environmentObject(model)
-                .background(Color.secondary.opacity(0.06))
+                .solidBar(Color.secondary.opacity(0.06))
                 .sidebarBar()
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).font(.system(size: 13))
@@ -207,7 +218,7 @@ struct SidebarView: View, Equatable {
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(Color.secondary.opacity(0.06))
+            .solidBar(Color.secondary.opacity(0.06))
             .sidebarBar()
             .onChange(of: search.text) { text in
                 let q = text
@@ -230,3 +241,14 @@ struct SidebarView: View, Equatable {
 }
 
 
+
+
+/// The number of files that are still being read (observes the model itself, so the lists are not rebuilt by it).
+struct LoadingBadge: View {
+    @EnvironmentObject var model: AppModel
+    var body: some View {
+        if model.loadingCount > 0 {
+            HStack(spacing: 4) { ProgressView().controlSize(.small); Text("\(model.loadingCount)").font(.system(size: 13)).monospacedDigit() }
+        }
+    }
+}

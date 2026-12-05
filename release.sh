@@ -20,7 +20,7 @@ ZIP="dist/GPX-Organizer-$VERSION.zip"
 
 ./build_app.sh
 # replace the ad-hoc signature by the Developer ID signature with the hardened runtime
-codesign --force --deep --options runtime --timestamp --sign "$SIGN_ID" "$APP"
+codesign --force --deep --options runtime --timestamp --entitlements Release.entitlements --sign "$SIGN_ID" "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 # notarize (Apple scans the app), then attach the ticket so it also opens offline

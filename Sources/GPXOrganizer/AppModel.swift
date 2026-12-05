@@ -44,6 +44,8 @@ final class AppModel: ObservableObject {
     }() {
         didSet { UserDefaults.standard.set(profileChannels.map(\.rawValue).sorted().joined(separator: ","), forKey: "profileChannels") }
     }
+    /// The coloured heart rate zone bar over the graph.
+    @Published var hrZones = UserDefaults.standard.bool(forKey: "hrZones") { didSet { UserDefaults.standard.set(hrZones, forKey: "hrZones") } }
     @Published var showPrefetch = false
     @Published var photosOn = UserDefaults.standard.bool(forKey: "photosOn") { didSet { UserDefaults.standard.set(photosOn, forKey: "photosOn"); if !photosOn { photoStrip = nil } } }
     @Published var photosAlongTrack = UserDefaults.standard.bool(forKey: "photosAlongTrack") { didSet { UserDefaults.standard.set(photosAlongTrack, forKey: "photosAlongTrack") } }
@@ -172,7 +174,7 @@ final class AppModel: ObservableObject {
         var name: String?
         if let plan, plan.online || plan.map == nil, RoutingPrefs.useLocal {
             let v = view
-            let a = v.world(CGPoint(x: 0, y: 0)), b = v.world(CGPoint(x: Double(v.width), y: Double(v.height)))
+            let bx = v.worldBoxOfView, a = (bx.x0, bx.y0), b = (bx.x1, bx.y1)
             let pts = [(a.0, a.1), (b.0, a.1), (a.0, b.1), (b.0, b.1)].map { (lat: Merc.lat(y: $0.1), lon: Merc.lon(x: $0.0)) }
             name = LocalRouting.shared.regionName(covering: pts)
         }
@@ -190,6 +192,14 @@ final class AppModel: ObservableObject {
     @Published var onlineSources: [TileSource] = OnlineMapStore.shared.sources
     var onlineMapsSink: AnyCancellable?
     var imagerySink: AnyCancellable?
+    // 3D view of the map (terrain from the elevation model, the map draped over it)
+    let scene3D = Scene3DController()
+    @Published var threeDOn = false { didSet { if threeDOn != oldValue { threeDChanged() } } }
+    private func threeDChanged() {
+        if threeDOn { scene3D.prepare(from: view) }
+        else { scene3D.stopAnimation(); var v = view; scene3D.syncBack(into: &v); view = v; viewRevision += 1 }       // the 2D map shows the place that was looked at
+    }
+
     // aerial imagery (like BirdsEye): shown above the map, with a transparency
     @Published var imagerySources: [TileSource] = OnlineMapStore.imagery.sources
     @Published var aerialOn = UserDefaults.standard.bool(forKey: "aerialOn") { didSet { UserDefaults.standard.set(aerialOn, forKey: "aerialOn"); viewRevision += 1 } }
@@ -253,6 +263,7 @@ final class AppModel: ObservableObject {
         installFocusWatch()
         observeOnlineMaps()
         Self.allModels.add(self)
+        startSpaceMouse()
     }
 
     /// Fresh installation: asks about the maps folder, then switches to the Documents folder and the chosen maps folder.
@@ -574,7 +585,7 @@ final class AppModel: ObservableObject {
     }
 
     private func fitIfOffscreenLoaded(_ f: GPXFile) {
-        let (x0, y0) = view.world(.zero), (x1, y1) = view.world(CGPoint(x: view.width, y: view.height))
+        let bx = view.worldBoxOfView, (x0, y0, x1, y1) = (bx.x0, bx.y0, bx.x1, bx.y1)
         if f.maxX < x0 || f.minX > x1 || f.maxY < y0 || f.minY > y1 { fit(to: [f]) }
     }
 
@@ -600,7 +611,72 @@ final class AppModel: ObservableObject {
     }
 
     /// Zoom buttons and ⌘+ / ⌘−: changes the scale around the middle of the map.
+    // MARK: SpaceMouse (3Dconnexion): moves and zooms the 2D map, steers the 3D view
+
+    private func startSpaceMouse() {
+        let sm = SpaceMouse.shared
+        sm.onMotion = { [weak self] x, y, z, rx, ry, rz, dt in
+            guard let self else { return }
+            if self.threeDOn { self.scene3D.spaceMouse(x: x, y: y, z: z, rx: rx, ry: ry, rz: rz, dt: dt) }
+            else { self.spaceMouse2D(x: x, y: y, z: z, rz: rz, dt: dt) }
+        }
+        sm.onButton = { [weak self] b in
+            guard let self else { return }
+            if self.threeDOn { if b == 1 { self.scene3D.resetView() } else if b == 2 { self.scene3D.resetNorth() } }
+            else if b == 1 { self.fitAll() } else if b == 2 { self.resetRotation() }
+        }
+        sm.start()
+    }
+
+    // MARK: turning the 2D map
+
+    private var rotTimer: Timer?
+
+    func setRotation(_ r: Double) {
+        rotTimer?.invalidate(); rotTimer = nil
+        var a = r.truncatingRemainder(dividingBy: 2 * .pi)
+        if a > .pi { a -= 2 * .pi } else if a < -.pi { a += 2 * .pi }
+        var v = view; v.rotation = a; view = v
+        viewRevision += 1
+    }
+
+    /// North up again: the map turns the short way round.
+    func resetRotation() {
+        rotTimer?.invalidate()
+        let r0 = view.rotation
+        guard abs(r0) > 1e-6 else { return }
+        let start = Date()
+        rotTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self else { t.invalidate(); return }
+                let p = min(1, Date().timeIntervalSince(start) / 0.35)
+                let e = p < 0.5 ? 2 * p * p : 1 - pow(-2 * p + 2, 2) / 2
+                var v = self.view; v.rotation = r0 * (1 - e); self.view = v
+                self.viewRevision += 1
+                if p >= 1 { t.invalidate(); self.rotTimer = nil }
+            }
+        }
+    }
+
+    /// Push the cap = move the map (the full deflection is about a screen width per second), lift / press = zoom out / in.
+    private func spaceMouse2D(x: Double, y: Double, z: Double, rz: Double, dt: Double) {
+        guard x != 0 || y != 0 || z != 0 || rz != 0 else { return }
+        rotTimer?.invalidate(); rotTimer = nil
+        let px = 900.0 * dt                                      // map pixels per second at full deflection
+        var v = view
+        let wd = v.worldDelta(dx: x * px, dy: y * px)             // along the screen, also when the map is turned
+        v.mx += wd.0
+        v.my = min(max(v.my + wd.1, 0.0001), 0.9999)
+        var r = v.rotation - rz * 1.4 * dt                       // twisting the cap turns the map
+        if r > .pi { r -= 2 * .pi } else if r < -.pi { r += 2 * .pi }
+        v.rotation = r
+        v.worldSize = max(1024.0, min(134217728.0, v.worldSize * exp(z * 1.3 * dt)))
+        view = v
+        viewRevision += 1
+    }
+
     func zoomStep(_ factor: Double) {
+        if threeDOn { scene3D.zoom(1 / factor); return }
         view.worldSize = max(1024.0, min(134217728.0, view.worldSize * factor))
         viewRevision += 1
     }
@@ -659,7 +735,7 @@ final class AppModel: ObservableObject {
             profileWindow = w
         }
         guard let p = profile, showProfile, p.dist.count > 2, p.lat.count == p.dist.count, p.lon.count == p.dist.count else { set(nil, []); return }
-        let (x0, y0) = view.world(.zero), (x1, y1) = view.world(CGPoint(x: view.width, y: view.height))
+        let bx = view.worldBoxOfView, (x0, y0, x1, y1) = (bx.x0, bx.y0, bx.x1, bx.y1)
         let (minX, maxX, minY, maxY) = (min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1))
         func inside(_ x: Double, _ y: Double) -> Bool { x >= minX && x <= maxX && y >= minY && y <= maxY }
         /// Does the segment cross the visible part of the map? (Liang–Barsky)
@@ -896,9 +972,24 @@ final class AppModel: ObservableObject {
     }
 }
 
+/// The five heart rate zones (share of the maximum heart rate, stored in the setting "maxHR").
+enum HRZone {
+    static var maxHR: Double { let v = UserDefaults.standard.integer(forKey: "maxHR"); return v > 0 ? Double(v) : 190 }
+    /// 1 … 5; nil below 50 %.
+    static func zone(_ hr: Double, max: Double) -> Int? {
+        guard hr.isFinite, hr > 0 else { return nil }
+        let r = hr / max
+        return r >= 0.9 ? 5 : (r >= 0.8 ? 4 : (r >= 0.7 ? 3 : (r >= 0.6 ? 2 : (r >= 0.5 ? 1 : nil))))
+    }
+    static func cgColor(_ z: Int) -> CGColor { NSColor(color(z)).usingColorSpace(.sRGB)?.cgColor ?? CGColor(gray: 0.5, alpha: 1) }
+    static func color(_ z: Int) -> Color {
+        switch z { case 0: return Color(white: 0.55); case 1: return Color(white: 0.78); case 2: return Color(red: 0.55, green: 0.78, blue: 0.98); case 3: return .green; case 4: return .orange; default: return .red }
+    }
+}
+
 /// A curve of the lower graph.
 enum ProfileChannel: String, CaseIterable, Identifiable {
-    case elevation, speed, heartRate, power, cadence
+    case elevation, speed, power, cadence, heartRate
     var id: String { rawValue }
     var title: String {
         switch self { case .elevation: return L("Elevation"); case .speed: return L("Speed"); case .heartRate: return L("Heart rate"); case .power: return L("Power"); case .cadence: return L("Cadence (rpm)") }

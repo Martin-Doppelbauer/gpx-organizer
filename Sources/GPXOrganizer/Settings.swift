@@ -205,6 +205,7 @@ struct SettingsView: View {
     private var languageNote: Bool { get { langState.changed } nonmutating set { langState.changed = newValue } }
     @AppStorage("darkMaps") private var darkMaps = true
     @AppStorage("hoverPlaceNames") private var hoverPlaceNames = true
+    @AppStorage("maxHR") private var maxHR = 190
 
     var body: some View {
         TabView {
@@ -251,6 +252,15 @@ struct SettingsView: View {
                     Button("Reset Colors") { k.resetColors() }
                 }
             } header: { Text("Track icons and colors by speed").font(.headline) }
+            Section {
+                HStack {
+                    Text("Max. heart rate:")
+                    TextField("", value: $maxHR, format: .number.grouping(.never)).frame(width: 60).multilineTextAlignment(.trailing)
+                    Text("bpm").foregroundStyle(.secondary)
+                }
+                Text("The heart rate zones of the graph are 50–59.9 %, 60–69.9 %, 70–79.9 %, 80–89.9 % and 90–100 % of this value.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } header: { Text("Heart rate").font(.headline) }
             Section {
                 Toggle("Show the name of a place or street when the pointer rests on the map", isOn: $hoverPlaceNames)
                 Text("Names and road numbers come from the installed Garmin-compatible maps and the downloaded routing regions (and, where they know nothing, from the map picture) on this computer; nothing is sent anywhere.")

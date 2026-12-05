@@ -35,6 +35,8 @@ struct GPXOrganizerApp: App {
                 Divider()
                 Button("Connect to Komoot …") { NotificationCenter.default.post(name: .komootImport, object: nil) }
                 Button("Connect to Garmin …") { NotificationCenter.default.post(name: .garminImport, object: nil) }
+                Divider()
+                Button("Export Video …") { NotificationCenter.default.post(name: .exportVideo, object: nil) }
             }
             CommandGroup(replacing: .printItem) {
                 Button("Print Map …") { NotificationCenter.default.post(name: .printMap, object: nil) }
@@ -78,6 +80,7 @@ struct GPXOrganizerApp: App {
 
 extension Notification.Name {
     static let searchPlace = Notification.Name("searchPlace")
+    static let exportVideo = Notification.Name("exportVideo")
     static let aerialOptions = Notification.Name("aerialOptions")
     static let photosToggle = Notification.Name("photosToggle")
     static let photoOptions = Notification.Name("photoOptions")

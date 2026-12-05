@@ -97,7 +97,7 @@ struct PrefetchSheet: View {
             }
         }
         let v = model.view
-        let (ax, ay) = v.world(.zero), (bx, by) = v.world(CGPoint(x: v.width, y: v.height))
+        let vb = v.worldBoxOfView, (ax, ay, bx, by) = (vb.x0, vb.y0, vb.x1, vb.y1)
         let px = (bx - ax) * 0.1, py = (by - ay) * 0.1
         return .init(x0: ax - px, y0: ay - py, x1: bx + px, y1: by + py)
     }

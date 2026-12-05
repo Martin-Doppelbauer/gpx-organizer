@@ -103,7 +103,7 @@ extension AppModel {
 
     /// Right-click menu for the given track files (used on the map).
     func makeStyleMenu(for ids: [String]) -> NSMenu {
-        let m = NSMenu()
+        let m = NSMenu(); m.autoenablesItems = false
         m.addItem(ClosureMenuItem(L("Choose Icon …")) { [weak self] in self?.showIconPicker(for: ids) })
         let curIcon = commonColor(ids, icon: true), curTrack = commonColor(ids, icon: false)
         func tick(_ item: NSMenuItem, _ on: Bool) -> NSMenuItem { item.state = on ? .on : .off; return item }
@@ -123,6 +123,8 @@ extension AppModel {
         m.addItem(ClosureMenuItem(L("Reset Style")) { [weak self] in self?.resetStyle(ids) })
         m.addItem(.separator())
         m.addItem(ClosureMenuItem(L("Replace Elevation Data …")) { [weak self] in self?.startElevationFix(ids) })
+        if ids.count == 1, let id = ids.first { m.addItem(.separator()); let info = ClosureMenuItem(L("Info …")) { TrackInfoWindow.show(path: id) }
+            info.isEnabled = tracks.first { $0.id == id }?.isWaypointFile != true; m.addItem(info) }
         return m
     }
 }

@@ -9,18 +9,44 @@ public struct ViewState: Equatable {
     public var worldSize: Double { didSet { if !worldSize.isFinite || worldSize <= 0 { worldSize = oldValue } } }   // pixels covering the full world width
     public var width: Int
     public var height: Int
+    /// The map is turned clockwise by this angle (radians) around the centre of the view; 0 = north up. The renderers always get an unrotated state.
+    public var rotation: Double = 0
     public init(mx: Double, my: Double, worldSize: Double, width: Int, height: Int) {
         self.mx = mx; self.my = my; self.worldSize = worldSize; self.width = width; self.height = height
     }
     public func screen(mx x: Double, my y: Double) -> CGPoint {
-        CGPoint(x: (x - mx) * worldSize + Double(width) / 2, y: (y - my) * worldSize + Double(height) / 2)
+        var dx = (x - mx) * worldSize, dy = (y - my) * worldSize
+        if rotation != 0 { let c = cos(rotation), s = sin(rotation); (dx, dy) = (dx * c - dy * s, dx * s + dy * c) }
+        return CGPoint(x: dx + Double(width) / 2, y: dy + Double(height) / 2)
     }
     public func world(_ p: CGPoint) -> (Double, Double) {
-        ((Double(p.x) - Double(width) / 2) / worldSize + mx, (Double(p.y) - Double(height) / 2) / worldSize + my)
+        var dx = Double(p.x) - Double(width) / 2, dy = Double(p.y) - Double(height) / 2
+        if rotation != 0 { let c = cos(rotation), s = sin(rotation); (dx, dy) = (dx * c + dy * s, -dx * s + dy * c) }
+        return (dx / worldSize + mx, dy / worldSize + my)
     }
+    /// A step on the screen (pixels) as a step on the map (Mercator units): the inverse rotation, divided by the scale.
+    public func worldDelta(dx: Double, dy: Double) -> (Double, Double) {
+        if rotation == 0 { return (dx / worldSize, dy / worldSize) }
+        let c = cos(rotation), s = sin(rotation)
+        return ((dx * c + dy * s) / worldSize, (-dx * s + dy * c) / worldSize)
+    }
+    /// The smallest north-up rectangle of the map that holds a rectangle of the screen.
+    public func worldBox(_ r: CGRect) -> (x0: Double, y0: Double, x1: Double, y1: Double) {
+        let pts = [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)].map { world($0) }
+        return (pts.map { $0.0 }.min()!, pts.map { $0.1 }.min()!, pts.map { $0.0 }.max()!, pts.map { $0.1 }.max()!)
+    }
+    /// The visible area as a north-up rectangle of the map.
+    public var worldBoxOfView: (x0: Double, y0: Double, x1: Double, y1: Double) { worldBox(CGRect(x: 0, y: 0, width: width, height: height)) }
+    /// Width and height of the north-up bitmap that covers the (turned) view.
+    public var coverSize: (width: Int, height: Int) {
+        let c = abs(cos(rotation)), s = abs(sin(rotation))
+        return (Int(ceil(Double(width) * c + Double(height) * s)), Int(ceil(Double(width) * s + Double(height) * c)))
+    }
+    public var unrotated: ViewState { var v = self; v.rotation = 0; return v }
     /// Visible area in Garmin map units.
     public var mapBounds: Bounds {
-        let (x0, y0) = world(.zero), (x1, y1) = world(CGPoint(x: width, y: height))
+        let box = worldBoxOfView
+        let (x0, y0, x1, y1) = (box.x0, box.y0, box.x1, box.y1)
         let toU = { (deg: Double) in Int(deg / degPerUnit) }
         return Bounds(north: toU(Merc.lat(y: y0)), east: toU(Merc.lon(x: x1)),
                       south: toU(Merc.lat(y: y1)), west: toU(Merc.lon(x: x0)))

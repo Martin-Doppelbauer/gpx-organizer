@@ -49,7 +49,7 @@ final class TileCache {
     private(set) var root: URL
 
     init() {
-        mem.totalCostLimit = 250_000_000
+        mem.totalCostLimit = 1_000_000_000
         let cfg = URLSessionConfiguration.default
         cfg.timeoutIntervalForRequest = 15
         cfg.timeoutIntervalForResource = 60              // a server that only drips data must not hold a download slot for long
@@ -167,6 +167,17 @@ final class TileCache {
     func reconfigure() { lock.lock(); root = TileCache.chooseRoot(); lock.unlock() }
 
     private func key(_ s: TileSource, _ z: Int, _ x: Int, _ y: Int) -> String { "\(s.id)/\(z)/\(x)/\(y)" }
+    /// Elevation tiles of the 3D view live in this cache as one more map folder (so the size limit and "empty cache" apply to them too).
+    func terrainFile(_ z: Int, _ x: Int, _ y: Int) -> URL {
+        root.appendingPathComponent("terrain-terrarium").appendingPathComponent("\(z)/\(x)/\(y).png")
+    }
+
+    /// Called after an elevation tile was written.
+    func terrainStored(_ bytes: Int, file: URL) {
+        markMapFolder(of: file)
+        noteWrite(bytes)
+    }
+
     private func file(_ s: TileSource, _ z: Int, _ x: Int, _ y: Int) -> URL {
         root.appendingPathComponent(s.id.replacingOccurrences(of: "online:", with: ""))
             .appendingPathComponent("\(z)/\(x)/\(y).png")
@@ -184,7 +195,7 @@ final class TileCache {
     /// pressure, and a tile that disappears right after loading makes the view reload it again and again (flicker).
     private var strong: [String: TileImage] = [:]
     private var strongOrder: [String] = []
-    private let strongLimit = 400
+    private let strongLimit = 3500
     private func hold(_ k: String, _ t: TileImage) {
         lock.lock()
         if strong[k] == nil { strongOrder.append(k) }

@@ -12,14 +12,19 @@ struct ContentView: View {
                         dropTarget: model.dropTarget, renamingID: model.renamingID, fileRevision: model.fileRevision,
                         sort: model.fileSort, files: model.fileRows, model: model)
                 .equatable()
+                .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())         // the map must not shine through the sidebar
                 .navigationSplitViewColumnWidth(min: 240, ideal: 320, max: 560)
         } detail: {
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
+                    Divider()                                  // a fine line between the sidebar and the map, like the one above the profile
                     ZStack(alignment: .bottomLeading) {
                         MapContainer()
+                        if model.threeDOn { Scene3DContainer() }
                         InfoOverlay().padding(10)
                     }
+                    .overlay(alignment: .topTrailing) { if model.threeDOn { Scene3DNavTool(c: model.scene3D).padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 44) } }
+                    .overlay(alignment: .topTrailing) { if !model.threeDOn { MapCompass2D().padding(.trailing, 10).padding(.top, 44) } }
                     .overlay(alignment: .top) { ToolHintOverlay() }
                     .overlay(alignment: .bottom) { NoticeOverlay() }
                     .overlay(alignment: .topTrailing) { PhotoStatusOverlay() }
@@ -39,6 +44,7 @@ struct ContentView: View {
                                 Text(s.attribution).font(.caption2).padding(4)
                                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
                             }
+                            if model.threeDOn { Scene3DStatus(c: model.scene3D) }
                             if let im = model.activeImagery {
                                 Text(L("Imagery: ") + im.attribution).font(.caption2).padding(4)
                                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
@@ -61,10 +67,11 @@ struct ContentView: View {
                     }
                 }
                 if let strip = model.photoStrip { Divider(); PhotoStripView(items: strip).frame(height: 190) }
-                else if model.showProfile { Divider(); ProfileHost().frame(height: 210) }
+                else if model.showProfile { Divider(); ProfileHost().frame(height: 280) }
             }
         }
         .modifier(MainToolbarModifier(model: model))
+        .modifier(SolidToolbar())
         .onExitCommand { model.escape() }
         .modifier(KomootHook())
         .modifier(PhotoHook())
@@ -85,6 +92,7 @@ struct ContentView: View {
         .onReceive(model.menuEvents(.printMap)) { _ in model.printMap() }
         .onReceive(model.menuEvents(.zoomIn)) { _ in model.zoomStep(2) }
         .modifier(AerialHook(model: model))
+        .modifier(VideoHook(model: model))
         .onReceive(model.menuEvents(.zoomOut)) { _ in model.zoomStep(0.5) }
         .onReceive(NotificationCenter.default.publisher(for: .markerSizeChanged)) { _ in model.viewRevision += 1 }
         .onReceive(NotificationCenter.default.publisher(for: .mapsFolderChanged)) { _ in model.mapsFolderChanged() }
@@ -159,7 +167,7 @@ struct ToolIcon: View {
     @AppStorage("toolbarLabels") private var labels = false
     private static let names: [String: String] = [
         "arrow.up.left.and.arrow.down.right": L("All"), "scope": L("Track"), "ruler": L("Measure"), "chart.xyaxis.line": L("Profile"),
-        "arrow.triangle.turn.up.right.diamond": L("Route"), "magnifyingglass": L("Search"), "photo": L("Aerial"), "photo.fill": L("Aerial"), "pencil.and.scribble": L("Edit"),
+        "arrow.triangle.turn.up.right.diamond": L("Route"), "magnifyingglass": L("Search"), "photo": L("Aerial"), "photo.fill": L("Aerial"), "view.3d": L("3D"), "pencil.and.scribble": L("Edit"),
         "arrow.uturn.backward": L("tb Undo"), "arrow.uturn.forward": L("tb Redo"), "plus.circle": L("tb Add"), "minus.circle": L("tb Delete"),
         "arrow.left.arrow.right": L("tb Reverse"), "square.and.arrow.down": L("tb Save"), "square.and.arrow.down.on.square": L("tb Save As"),
         "checkmark.circle": L("tb Done"), "photo.stack": L("Photos"), "photo.stack.fill": L("Photos"), "square.and.arrow.up": L("Export"),
@@ -209,7 +217,7 @@ struct ToolButton: View {
             } else {
                 Button(action: action) {
                     ToolIcon(systemImage: systemImage)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.accentColor.opacity(0.28) : Color.clear))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(on ? Color.accentColor.opacity(0.28) : Color.clear).padding(.horizontal, 4).padding(.vertical, 5))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -332,6 +340,7 @@ struct MapGroupButtons: View {
     var body: some View {
         MapChoicePicker()
         AerialButton()
+        ThreeDButton()
         PhotoButton()
         MapsMenuButton()
     }
@@ -418,6 +427,7 @@ struct MainToolbar26: ToolbarContent {
         ToolbarItem {
             ToolGroupBar {
                 AerialButton()
+                ThreeDButton()
                 PhotoButton()
                 MapsMenuButton()
             }
@@ -616,10 +626,13 @@ struct EditProfileView: View {
     var body: some View { ProfileView(selected: edit.selectedRows) }
 }
 
+final class ZoneRunCache: ObservableObject { var key = ""; var runs: [(Int, Double, Double, Int)] = [] }
+
 struct ProfileView: View {
     @EnvironmentObject var model: AppModel
     let selected: [EditSession.Row]
     @StateObject private var drag = ProfileDragState()
+    @AppStorage("maxHR") private var maxHR = 190          // (read by HRZone; here so that the graph is redrawn when it changes)
 
     /// The curves that are selected and exist in this file; if none of the selected ones exist, the first one that does.
     private func shown(_ p: Profile) -> [ProfileChannel] {
@@ -690,6 +703,34 @@ struct ProfileView: View {
         return s
     }
 
+    @StateObject private var runCache = ZoneRunCache()
+
+    /// Stretches of equal heart rate zone: (index, from m, to m, zone); below zone 1 nothing is drawn. The heart rate is smoothed a little
+    /// (fewer stretches) and the result is kept, because the graph is redrawn at every move of the pointer.
+    private func zoneRuns(_ p: Profile) -> [(Int, Double, Double, Int)] {
+        let key = "\(model.foregroundPath ?? "")|\(p.dist.count)|\(p.hr.count)|\(p.hr.last ?? 0)|\(p.hr.first ?? 0)|\(maxHR)"
+        if runCache.key == key { return runCache.runs }
+        let n = p.dist.count, mx = Double(maxHR)
+        var zs = [Int?](repeating: nil, count: n)
+        for i in 0..<n {
+            let lo = max(0, i - 3), hi = min(n - 1, i + 3)
+            var sum = 0.0, c = 0.0
+            for j in lo...hi where p.hr[j] > 0 { sum += p.hr[j]; c += 1 }
+            zs[i] = c > 0 ? HRZone.zone(sum / c, max: mx) : nil
+        }
+        var out: [(Int, Double, Double, Int)] = []
+        var i = 0
+        while i < n - 1 {
+            let z = zs[i]
+            var j = i + 1
+            while j < n - 1, zs[j] == z { j += 1 }
+            if let z { out.append((out.count, p.dist[i], p.dist[j], z)) }
+            i = j
+        }
+        runCache.key = key; runCache.runs = out
+        return out
+    }
+
     private static func kmLabel(_ x: Double) -> String {
         let r = (x * 10).rounded() / 10
         return (r == r.rounded() ? String(format: "%.0f", r) : String(format: "%.1f", r)) + " km"
@@ -714,8 +755,11 @@ struct ProfileView: View {
                 let value = c == .elevation ? String(format: "%.0f m", v) : (c == .speed ? String(format: "%.1f km/h", v) : String(format: "%.0f %@", v, c.unit))
                 Text("\(name): \(value)").foregroundStyle(c.color)
             }
+            if model.hrZones, p.hasHeartRate, i < p.hr.count, let z = HRZone.zone(p.hr[i], max: Double(maxHR)) {
+                Text(L("Heart rate zone %d", z) + " – " + L("hr.zone.\(z)")).foregroundStyle(HRZone.color(z) == .green ? Color.green : HRZone.color(z))
+            }
         }
-        .font(.caption2).padding(4).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+        .font(.callout).padding(5).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
         .fixedSize()                    // its natural size (the line it is attached to has no width)
     }
 
@@ -739,6 +783,8 @@ struct ProfileView: View {
         let ct: ColorTrack? = model.colorTrack.flatMap { $0.path == model.foregroundPath && $0.bin.count == p.dist.count - 1 ? $0 : nil }
         let colorTarget: ProfileChannel? = ct == nil ? nil : (showEle ? .elevation : (ct!.mode.channel.flatMap { chans.contains($0) ? $0 : nil } ?? primary))
         let cstep = max(1, p.dist.count / 700)
+        let zonesOn = model.hrZones && p.hasHeartRate
+        let barTop = 1.0, yTop = zonesOn ? 1.09 : 1.0         // the curves end at 1; the heart rate zone bar lies above them
         Chart {
             if let pr = primary, let r = ranges[pr] {
                 let v = pr.values(p)
@@ -753,9 +799,9 @@ struct ProfileView: View {
                     ForEach(Array(stride(from: 0, to: p.dist.count - 1, by: cstep)), id: \.self) { i in
                         let j = min(i + cstep, p.dist.count - 1)
                         LineMark(x: .value("km", p.dist[i] / 1000), y: .value(c.unit, norm(c, v[i], r)), series: .value("s", "\(c.rawValue)c\(i)"))
-                            .foregroundStyle(ColorRamp.colors[Int(ct.bin[i])]).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .foregroundStyle(ct.color(Int(ct.bin[i]))).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
                         LineMark(x: .value("km", p.dist[j] / 1000), y: .value(c.unit, norm(c, v[j], r)), series: .value("s", "\(c.rawValue)c\(i)"))
-                            .foregroundStyle(ColorRamp.colors[Int(ct.bin[i])]).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
+                            .foregroundStyle(ct.color(Int(ct.bin[i]))).lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round))
                     }
                 } else {
                     ForEach(pts, id: \.offset) { i, d in
@@ -763,42 +809,50 @@ struct ProfileView: View {
                     }
                 }
             }
+            // heart rate zones: one continuous bar over the graph, in the colour of the zone of the heart rate at each place
+            if model.hrZones, p.hasHeartRate, p.hr.count == p.dist.count, p.dist.count > 1 {
+                ForEach(zoneRuns(p), id: \.0) { _, a, b, z in
+                    RectangleMark(xStart: .value("a", a / 1000), xEnd: .value("b", b / 1000), yStart: .value("lo", 1.0), yEnd: .value("hi", yTop))
+                        .foregroundStyle(HRZone.color(z))
+                }
+            }
             // the chosen range: the same stretch is yellow on the map. While a new one is dragged it is shown, otherwise the last chosen one
             // stays until a click in the graph (or another track) removes it, whatever is zoomed or moved in the graph or on the map.
             if let r = drag.range ?? model.profileHighlight {
                 RectangleMark(xStart: .value("a", min(r.0, r.1) / 1000), xEnd: .value("b", max(r.0, r.1) / 1000),
-                              yStart: .value("lo", 0.0), yEnd: .value("hi", 1.0))
+                              yStart: .value("lo", 0.0), yEnd: .value("hi", barTop))
                     .foregroundStyle(.yellow.opacity(0.35))
             }
             // the parts of the track the map shows (can be several); only the map decides, not the graph's own zoom or position.
             ForEach(Array(model.profileWindows.enumerated()), id: \.offset) { _, w in
                 RectangleMark(xStart: .value("a", w.lo / 1000), xEnd: .value("b", w.hi / 1000),
-                              yStart: .value("lo", 0.0), yEnd: .value("hi", 1.0))
+                              yStart: .value("lo", 0.0), yEnd: .value("hi", barTop))
                     .foregroundStyle(Color.accentColor.opacity(0.10))
             }
             if selected.count >= 2, let f = selected.first, let l = selected.last {
                 RectangleMark(xStart: .value("a", f.dist / 1000), xEnd: .value("b", l.dist / 1000),
-                              yStart: .value("lo", 0.0), yEnd: .value("hi", 1.0))
+                              yStart: .value("lo", 0.0), yEnd: .value("hi", barTop))
                     .foregroundStyle(.yellow.opacity(0.35))             // like the stretch on the map
             }
             // (the selected points are marked red on the map only; in the graph the stretch is yellow and one point has its line)
             if selected.count == 1, let r = selected.first {
-                RuleMark(x: .value("km", r.dist / 1000)).foregroundStyle(.red.opacity(0.6))
+                RuleMark(x: .value("km", r.dist / 1000), yStart: .value("lo", 0.0), yEnd: .value("hi", barTop)).foregroundStyle(.red.opacity(0.6))
                     .annotation(position: .overlay, alignment: r.dist / 1000 > (domain(p).lowerBound + domain(p).upperBound) / 2 ? .topTrailing : .topLeading,
                                 overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                         readoutView(p, chans, nearest(p, r.dist), heading: L("Point %@", "\(r.n)"))
                     }
             }
             if let c = model.profileCursor, c < p.dist.count {
-                RuleMark(x: .value("km", p.dist[c] / 1000)).foregroundStyle(.orange.opacity(0.7))
+                RuleMark(x: .value("km", p.dist[c] / 1000), yStart: .value("lo", 0.0), yEnd: .value("hi", barTop)).foregroundStyle(.orange.opacity(0.7))
                     // inside the plot (the strip above it is too low for one line per curve); to the right of the line, in the right half to its left
                     .annotation(position: .overlay, alignment: p.dist[c] / 1000 > (domain(p).lowerBound + domain(p).upperBound) / 2 ? .topTrailing : .topLeading,
                                 overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                        readoutView(p, chans, c)
+                        // a fixed tooltip (clicked point) is the only one: the pointer's one is not shown beside it
+                        if selected.count != 1 { readoutView(p, chans, c) }
                     }
             }
         }
-        .chartYScale(domain: 0...1)
+        .chartYScale(domain: 0...yTop)
         .chartXScale(domain: domain(p))
         .chartPlotStyle { $0.clipped() }
         .chartYAxis {
@@ -1019,6 +1073,7 @@ struct ProfileContentButton: View {
 
 struct ProfileContentPanel: View {
     @EnvironmentObject var model: AppModel
+    @AppStorage("maxHR") private var maxHR = 190
     let profile: Profile
 
     var body: some View {
@@ -1036,9 +1091,23 @@ struct ProfileContentPanel: View {
                     Text(ok ? rangeText(c) : L("not in this file")).font(.caption).foregroundStyle(.secondary)
                 }
             }
+            HStack(spacing: 8) {
+                Toggle("", isOn: Binding(get: { model.hrZones && profile.hasHeartRate }, set: { model.hrZones = $0 }))
+                    .labelsHidden().toggleStyle(.checkbox).disabled(!profile.hasHeartRate)
+                LinearGradient(colors: (1...5).map { HRZone.color($0) }, startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 10, height: 10).clipShape(Circle()).opacity(profile.hasHeartRate ? 1 : 0.3)
+                Text("Heart rate zones")
+                Spacer()
+                if !profile.hasHeartRate { Text("not in this file").font(.caption).foregroundStyle(.secondary) }
+            }
+            HStack(spacing: 6) {
+                Text("Max. heart rate:").padding(.leading, 24)
+                TextField("", value: $maxHR, format: .number.grouping(.never)).frame(width: 56).multilineTextAlignment(.trailing)
+                Text("bpm").foregroundStyle(.secondary)
+            }.disabled(!profile.hasHeartRate)
             HStack {
-                Button("All Available") { model.profileChannels = Set(ProfileChannel.allCases.filter { $0.available(profile) }) }
-                Button("Elevation Only") { model.profileChannels = [.elevation] }
+                Button("All Available") { model.profileChannels = Set(ProfileChannel.allCases.filter { $0.available(profile) }); model.hrZones = profile.hasHeartRate }
+                Button("Elevation Only") { model.profileChannels = [.elevation]; model.hrZones = false }
             }.controlSize(.small)
             Text("The first curve that is not the elevation gets the scale on the left; the others are drawn to fit the same height.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -1260,6 +1329,18 @@ final class ToolbarModeKeeper: ObservableObject {
     }
 }
 
+/// The tool bar is a solid bar: the map does not shine through it.
+struct SolidToolbar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar)
+                .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        } else {
+            content.toolbarBackground(Color(nsColor: .windowBackgroundColor), for: .windowToolbar).toolbarBackground(.visible, for: .windowToolbar)
+        }
+    }
+}
+
 struct ToolbarTweak: ViewModifier {
     @AppStorage("toolbarLabels") private var labels = false
     @StateObject private var keeper = ToolbarModeKeeper()
@@ -1303,5 +1384,52 @@ struct NoticeOverlay: View {
                 .padding(.bottom, 40).allowsHitTesting(false)
                 .transition(.opacity)
         }
+    }
+}
+
+
+/// Compass rose on the 2D map: drag to turn the map, click for north up.
+private final class CompassDragState: ObservableObject { var start: (angle: Double, rotation: Double)? }
+
+struct MapCompass2D: View {
+    @EnvironmentObject var model: AppModel
+    @StateObject private var drag = CompassDragState()
+    private let size: CGFloat = 62
+
+    private func angle(_ p: CGPoint) -> Double { atan2(Double(p.y - size / 2), Double(p.x - size / 2)) }
+
+    var body: some View {
+        let rot = model.view.rotation
+        ZStack {
+            Circle().fill(.regularMaterial)
+            Circle().strokeBorder(Color.secondary.opacity(0.4), lineWidth: 0.8)
+            ZStack {
+                ForEach(Array(["N", "E", "S", "W"].enumerated()), id: \.offset) { i, t in
+                    Text(t).font(.system(size: 9, weight: .bold)).foregroundStyle(i == 0 ? Color.red : Color.primary)
+                        .offset(y: -23).rotationEffect(.degrees(Double(i) * 90))
+                }
+                Image(systemName: "location.north.fill").font(.system(size: 14)).foregroundStyle(Color.red.opacity(0.85))
+            }
+            .rotationEffect(.radians(rot))
+        }
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .gesture(DragGesture(minimumDistance: 3)
+            .onChanged { v in
+                if drag.start == nil { drag.start = (angle(v.startLocation), model.view.rotation) }
+                if let s = drag.start { model.setRotation(s.rotation + angle(v.location) - s.angle) }
+            }
+            .onEnded { _ in drag.start = nil })
+        .onTapGesture { model.resetRotation() }
+        .help(L("Compass: drag to turn the map, click for north up"))
+    }
+}
+
+
+/// The File menu item "Export Video …".
+struct VideoHook: ViewModifier {
+    let model: AppModel
+    func body(content: Content) -> some View {
+        content.onReceive(model.menuEvents(.exportVideo)) { _ in VideoExportWindow.show(model: model) }
     }
 }

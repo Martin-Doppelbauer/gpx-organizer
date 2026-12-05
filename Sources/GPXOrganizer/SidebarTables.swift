@@ -333,7 +333,7 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func caption(_ n: FolderNode) -> String {
         var parts = [n.url.pathExtension.uppercased()]
-        if let d = n.modified { parts.append(d.formatted(date: .numeric, time: .omitted)) }
+        if let d = model.trackStart[n.id] ?? n.modified { parts.append(d.formatted(date: .numeric, time: .omitted)) }
         if let m = model.trackDistance[n.id], m > 0 { parts.append(m >= 100_000 ? String(format: "%.0f km", m / 1000) : String(format: "%.1f km", m / 1000)) }
         if model.includeSubfolders, let dir = model.displayedFolder {
             let parent = n.url.deletingLastPathComponent().path
@@ -402,7 +402,7 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         let node = files[row]
         let sel = Set(t.selectedRowIndexes.compactMap { $0 < files.count ? files[$0].id : nil })
         let ids = sel.contains(node.id) ? files.filter { sel.contains($0.id) }.map(\.id) : [node.id]
-        let m = NSMenu()
+        let m = NSMenu(); m.autoenablesItems = false
         m.addItem(TableMenuItem(L("Rename …")) { [model] in model.beginRename(node.id) })
         if ids.count > 1 { m.addItem(TableMenuItem(L("Merge %@ Files …", "\(ids.count)")) { [model, files] in model.mergeFiles(files.filter { ids.contains($0.id) }.map(\.url)) }) }
         m.addItem(TableMenuItem(ids.count > 1 ? L("Delete %@ Files …", "\(ids.count)") : L("Delete …")) { [model] in model.trashFiles(ids) })
@@ -410,6 +410,10 @@ final class FileTableController: NSObject, NSTableViewDataSource, NSTableViewDel
         m.addItem(TableMenuItem(L("Choose Icon …")) { [model] in model.showIconPicker(for: ids) })
         styleMenuItems(model: model, ids: ids).forEach { m.addItem($0) }
         m.addItem(.separator())
+        if ids.count == 1 {
+            let isMarkerFile = model.tracks.first { $0.id == node.id }?.isWaypointFile == true        // marker files have no track data
+            m.addItem(TableMenuItem(L("Info …"), enabled: !isMarkerFile) { TrackInfoWindow.show(path: node.id) }); m.addItem(.separator())
+        }
         m.addItem(TableMenuItem(ids.count > 1 ? L("Send %@ Files to Garmin Device …", "\(ids.count)") : L("Send to Garmin Device …")) { [model] in model.sendToGarmin(ids) })
         m.addItem(TableMenuItem(ids.count > 1 ? L("Replace Elevation Data of %@ Files …", "\(ids.count)") : L("Replace Elevation Data …"),
                                   enabled: ids.contains { $0.lowercased().hasSuffix(".gpx") }) { [model] in model.startElevationFix(ids) })
