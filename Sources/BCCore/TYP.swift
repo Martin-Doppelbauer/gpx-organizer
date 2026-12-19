@@ -2,10 +2,25 @@ import Foundation
 import CoreGraphics
 
 /// Reads the color/width definitions of a Garmin TYP file (polygons + polylines).
-/// Bitmap fills are approximated by their average color; icons are not interpreted yet.
+/// Polygon bitmap fills are approximated by their average color; line bitmap dashes are retained.
 public final class TYPStyles {
     public struct Polygon { public var fill: CGColor; public var order: Int }
-    public struct Line { public var color: CGColor; public var border: CGColor?; public var width: CGFloat; public var borderWidth: CGFloat; public var dashed: Bool }
+    public struct Line {
+        public var color: CGColor
+        public var border: CGColor?
+        public var width: CGFloat
+        public var borderWidth: CGFloat
+        public var dashed: Bool
+        /// Repeating foreground runs, used when a bitmap cannot be drawn row by row.
+        public var dash: [CGFloat]? = nil
+        public var dashPhase: CGFloat = 0
+        public var bitmap: Bool = false
+        /// Each horizontal bitmap row, preserved separately so multi-colour
+        /// line patterns do not collapse into one full-width dash.
+        public var bitmapRows: [[Bool]]? = nil
+        /// Opaque day background for a two-colour bitmap line.
+        public var background: CGColor? = nil
+    }
 
     public private(set) var polygons: [Int: Polygon] = [:]
     public private(set) var lines: [Int: Line] = [:]
@@ -17,7 +32,8 @@ public final class TYPStyles {
 
     public init?(file f: MappedFile) {
         guard f.size > 0x5B, f.string(2, 10) == "GARMIN TYP" else { return nil }
-        let lineData = f.u32(0x1F), polyData = f.u32(0x27)
+        let lineData = f.u32(0x1F), lineDataSize = f.u32(0x23), polyData = f.u32(0x27)
+        let lineDataIsInFile = lineData <= f.size && lineDataSize <= f.size - lineData
         func section(_ i: Int) -> (off: Int, mod: Int, size: Int) {
             (f.u32(0x33 + i * 10), f.u16(0x33 + i * 10 + 4), f.u32(0x33 + i * 10 + 6))
         }
@@ -40,6 +56,21 @@ public final class TYPStyles {
             var n = 0
             for i in 0..<bytes { n += f.u8(o + i).nonzeroBitCount }
             return CGFloat(n) / CGFloat(bytes * 8)
+        }
+        func dashPattern(_ bits: [Bool]) -> (lengths: [CGFloat], phase: CGFloat)? {
+            guard bits.count > 1, bits.contains(true), bits.contains(false),
+                  let start = bits.indices.first(where: { bits[$0] && !bits[($0 + bits.count - 1) % bits.count] }) else { return nil }
+            var lengths: [CGFloat] = []
+            var value = true, run: CGFloat = 0
+            for step in 0..<bits.count {
+                let bit = bits[(start + step) % bits.count]
+                if bit == value { run += 1 }
+                else { lengths.append(run); run = 1; value = bit }
+            }
+            lengths.append(run)
+            // CoreGraphics starts the dash pattern at the first path point. Rotate the
+            // pattern back to bitmap column zero so every line uses the encoded phase.
+            return (lengths, CGFloat((bits.count - start) % bits.count))
         }
 
         // draw order (position in the order table = later is drawn on top)
@@ -79,10 +110,12 @@ public final class TYPStyles {
 
         // polylines
         let ls = section(1)
-        if ls.mod >= 3, ls.size > 0 {
+        if lineDataIsInFile, ls.mod >= 3, ls.size > 0 {
             for e in 0..<(ls.size / ls.mod) {
                 let k = key(f.u16(ls.off + e * ls.mod))
-                let o = lineData + offset(ls, e)
+                let relativeOffset = offset(ls, e)
+                guard relativeOffset >= 0, relativeOffset < lineDataSize else { continue }
+                let o = lineData + relativeOffset
                 let b0 = f.u8(o), ctyp = b0 & 7, rows = b0 >> 3
                 let c = o + 2
                 var line: Line?
@@ -97,8 +130,35 @@ public final class TYPStyles {
                     default: break
                     }
                 } else {
-                    // pixmap line: use its foreground color; transparent-background variants are drawn dashed
-                    line = Line(color: rgb(c), border: nil, width: max(1, CGFloat(rows)), borderWidth: 0, dashed: [3, 5, 6, 7].contains(Int(ctyp)))
+                    // A bitmap line has one bit per pixel, 32 columns per row. In day
+                    // mode scheme bit 1 means the background is transparent; when it
+                    // is opaque, the second day colour is stored after the foreground.
+                    let dayTransparent = ctyp & 0x2 != 0
+                    let storedColors = 2 - (dayTransparent ? 1 : 0) + ((ctyp & 0x1 != 0) ? 2 - ((ctyp & 0x4 != 0) ? 1 : 0) : 0)
+                    let bitmap = o + 2 + storedColors * 3
+                    let lineDataEnd = lineData + lineDataSize
+                    let bitmapSize = rows * 4
+                    // Bitmap pixels belong to the polyline data block. Do not let a
+                    // corrupt offset or row count consume bytes from the next TYP section.
+                    guard bitmap >= o, bitmap <= lineDataEnd,
+                          bitmapSize <= lineDataEnd - bitmap else { continue }
+                    var columns = [Bool](repeating: false, count: 32)
+                    var bitmapRows: [[Bool]] = []
+                    for row in 0..<rows {
+                        var pixels = [Bool](repeating: false, count: 32)
+                        for col in 0..<32 where (f.u8(bitmap + row * 4 + col / 8) & (1 << (col & 7))) != 0 {
+                            pixels[col] = true
+                            columns[col] = true
+                        }
+                        bitmapRows.append(pixels)
+                    }
+                    let pattern = dashPattern(columns)
+                    let bg = !dayTransparent && storedColors >= 2 ? rgb(c + 3) : nil
+                    // Bitmap rows/columns are literal raster pixels; unlike the
+                    // scalar width field on ordinary lines, they are not half-scaled.
+                    line = Line(color: rgb(c), border: nil, width: max(1, CGFloat(rows)), borderWidth: 0,
+                                dashed: pattern != nil, dash: pattern?.lengths, dashPhase: pattern?.phase ?? 0, bitmap: true, bitmapRows: bitmapRows,
+                                background: bg)
                 }
                 if let line { lines[k] = line }
             }

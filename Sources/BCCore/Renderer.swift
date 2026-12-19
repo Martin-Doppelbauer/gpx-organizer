@@ -95,14 +95,34 @@ public enum MapRenderer {
         lines.sort { $0.order < $1.order }
 
         // Precompute pixel coordinates lazily per feature.
-        func path(_ f: Feature, close: Bool) -> CGPath {
+        func path(_ f: Feature, close: Bool, offset: CGFloat = 0) -> CGPath {
             let p = CGMutablePath()
+            var points: [CGPoint] = []
             var i = 0
             while i + 1 < f.coords.count {
                 let x = Merc.x(unit: Int(f.coords[i])), y = Merc.y(unit: Int(f.coords[i + 1]))
-                let pt = v.screen(mx: x, my: y)
-                if i == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+                points.append(v.screen(mx: x, my: y))
                 i += 2
+            }
+            if offset != 0, points.count > 1 {
+                for i in points.indices {
+                    let a = points[i == 0 ? 0 : i - 1]
+                    let b = points[i == points.count - 1 ? i : i + 1]
+                    var dx = b.x - a.x, dy = b.y - a.y
+                    var length = hypot(dx, dy)
+                    if length == 0, i > 0 {
+                        dx = points[i].x - points[i - 1].x
+                        dy = points[i].y - points[i - 1].y
+                        length = hypot(dx, dy)
+                    }
+                    if length > 0 {
+                        points[i].x += -dy / length * offset
+                        points[i].y += dx / length * offset
+                    }
+                }
+            }
+            for (index, pt) in points.enumerated() {
+                if index == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
             }
             if close { p.closeSubpath() }
             return p
@@ -117,14 +137,48 @@ public enum MapRenderer {
         for it in lines {
             if cancelled() { return nil }
             if let t = map.typ?.lines[it.f.type] {
+                if t.bitmap, let rows = t.bitmapRows, !rows.isEmpty {
+                    // A Garmin line bitmap is 32 pixels long and one row per
+                    // pixel of stroke width. Draw each scanline separately so
+                    // the background is only painted where its bitmap bits are.
+                    // When all scanlines are identical, one full-width stroke
+                    // keeps their dash phase locked together around curves.
+                    if rows.dropFirst().allSatisfy({ $0 == rows[0] }) {
+                        let p = path(it.f, close: false)
+                        let width = CGFloat(rows.count)
+                        if let background = t.background {
+                            TYPBitmapStroke.draw(p, color: background, width: width,
+                                                 pattern: TYPBitmapStroke.pattern(from: rows[0], foreground: false), in: ctx)
+                        }
+                        TYPBitmapStroke.draw(p, color: t.color, width: width,
+                                             pattern: TYPBitmapStroke.pattern(from: rows[0], foreground: true), in: ctx)
+                        continue
+                    }
+                    for (row, bits) in rows.enumerated() {
+                        let offset = CGFloat(row) - CGFloat(rows.count - 1) / 2
+                        let p = path(it.f, close: false, offset: offset)
+                        if let background = t.background {
+                            TYPBitmapStroke.draw(p, color: background, width: 1,
+                                                 pattern: TYPBitmapStroke.pattern(from: bits, foreground: false), in: ctx)
+                        }
+                        TYPBitmapStroke.draw(p, color: t.color, width: 1,
+                                             pattern: TYPBitmapStroke.pattern(from: bits, foreground: true), in: ctx)
+                    }
+                    continue
+                }
                 let p = path(it.f, close: false)
-                let k: CGFloat = 0.5
                 if let b = t.border, t.borderWidth > t.width {
-                    ctx.setStrokeColor(b); ctx.setLineWidth(max(0.6, t.borderWidth * k))
+                    ctx.setStrokeColor(b); ctx.setLineWidth(max(0.6, t.borderWidth * 0.5))
                     ctx.setLineDash(phase: 0, lengths: []); ctx.addPath(p); ctx.strokePath()
                 }
-                ctx.setStrokeColor(t.color); ctx.setLineWidth(max(0.5, t.width * k))
-                ctx.setLineDash(phase: 0, lengths: t.dashed ? [4, 3] : [])
+                // Preserve pixel dimensions when a bitmap record has no usable rows.
+                let width = t.bitmap ? max(1, t.width) : max(0.5, t.width * 0.5)
+                if let background = t.background {
+                    ctx.setStrokeColor(background); ctx.setLineWidth(width)
+                    ctx.setLineDash(phase: 0, lengths: []); ctx.addPath(p); ctx.strokePath()
+                }
+                ctx.setStrokeColor(t.color); ctx.setLineWidth(width)
+                ctx.setLineDash(phase: t.dashPhase, lengths: t.dash ?? (t.dashed ? [4, 3] : []))
                 ctx.addPath(p); ctx.strokePath()
                 continue
             }
